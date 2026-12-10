@@ -141,6 +141,9 @@ def test_worker_lifecycle_logs_are_emitted(tracing: InMemorySpanExporter) -> Non
             records.append(record.getMessage())
 
     worker_logger = logging.getLogger("apps.worker.celery_app")
+    # Earlier in-process tests can leave this logger disabled (Celery/logging
+    # subsystem state); re-enable so handler capture observes emission.
+    worker_logger.disabled = False
     handler = _Collect(level=logging.INFO)
     worker_logger.addHandler(handler)
     worker_logger.setLevel(logging.INFO)
@@ -154,7 +157,12 @@ def test_worker_lifecycle_logs_are_emitted(tracing: InMemorySpanExporter) -> Non
         worker_logger.removeHandler(handler)
 
     text = "\n".join(records)
-    assert "celery.task.started" in text
+    assert "celery.task.started" in text, (
+        f"records={records!r} logger={worker_logger} level={worker_logger.level} "
+        f"effective={worker_logger.getEffectiveLevel()} handlers={worker_logger.handlers} "
+        f"parent={worker_logger.parent} parent_handlers={worker_logger.parent.handlers if worker_logger.parent else None} "
+        f"disabled={worker_logger.disabled} propagate={worker_logger.propagate}"
+    )
     assert "celery.task.completed" in text
     assert "ledgerops.health.ping" in text
     # Lifecycle logs carry the task span's trace id.
