@@ -143,14 +143,16 @@ export class ApiClient {
 
   private withDefaults(init: RequestInit): RequestInit {
     const headers = new Headers(init.headers);
-    if (init.body != null && !headers.has("content-type")) {
+    if (typeof init.body === "string" && !headers.has("content-type")) {
       headers.set("content-type", "application/json");
     }
     return { ...init, headers, credentials: init.credentials ?? "include" };
   }
 }
 
-const configuredBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+export const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+
+const configuredBaseUrl = apiBaseUrl;
 
 /** Shared browser client. Tokens are never accessible to this code. */
 export const api = new ApiClient({ baseUrl: configuredBaseUrl });

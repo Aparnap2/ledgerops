@@ -79,3 +79,40 @@ export function fieldErrors(error: z.ZodError): Record<string, string> {
   }
   return out;
 }
+
+export const ACCEPTED_EXTENSIONS = [
+  "pdf",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "docx",
+  "xlsx",
+  "csv",
+  "txt",
+] as const;
+
+export const documentUploadSchema = z.object({
+  client_id: z.string().min(1, "Select a client"),
+  period_id: z.string().optional(),
+  document_type: z.string().trim().max(100, "Document type is too long").optional(),
+});
+
+export type DocumentUploadValues = z.infer<typeof documentUploadSchema>;
+
+/** Client-side precheck mirroring the server intake rules (advisory only). */
+export function validateUploadFile(
+  filename: string,
+  sizeBytes: number,
+  maxBytes: number,
+): string | null {
+  if (sizeBytes === 0) return "The uploaded file is empty.";
+  const extension = filename.split(".").at(-1)?.toLowerCase() ?? "";
+  if (!(ACCEPTED_EXTENSIONS as readonly string[]).includes(extension)) {
+    return `File type '.${extension}' is not accepted. Supported: ${ACCEPTED_EXTENSIONS.join(", ")}.`;
+  }
+  if (sizeBytes > maxBytes) {
+    return `File exceeds the maximum size of ${maxBytes} bytes.`;
+  }
+  return null;
+}

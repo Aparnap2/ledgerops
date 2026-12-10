@@ -28,7 +28,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
   {
     section: "Operations",
     items: [
-      { label: "Document Inbox", milestone: "M1" },
+      { label: "Document Inbox", href: "/documents" },
       { label: "Exceptions", milestone: "M1" },
       { label: "My Tasks", milestone: "M1" },
       { label: "Follow-ups", milestone: "M1" },

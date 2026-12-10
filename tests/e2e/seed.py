@@ -61,6 +61,19 @@ def teardown(path: Path) -> None:
     engine: Engine = create_engine(get_settings().database_url_sync)
     try:
         with engine.begin() as conn:
+            # Documents first: they hold RESTRICT FKs to clients/periods
+            # (versions and processing runs cascade from documents).
+            conn.execute(
+                text("DELETE FROM outbox_events WHERE tenant_id = :t"),
+                {"t": data["tenant_id"]},
+            )
+            conn.execute(
+                text("DELETE FROM processed_events WHERE tenant_id = :t"),
+                {"t": data["tenant_id"]},
+            )
+            conn.execute(
+                text("DELETE FROM documents WHERE tenant_id = :t"), {"t": data["tenant_id"]}
+            )
             conn.execute(
                 text("DELETE FROM accounting_periods WHERE tenant_id = :t"),
                 {"t": data["tenant_id"]},

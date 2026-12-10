@@ -160,3 +160,68 @@ export function useCreatePeriod(clientId: string) {
     },
   });
 }
+
+export type DocumentOut = components["schemas"]["DocumentOut"];
+export type DocumentDetailOut = components["schemas"]["DocumentDetailOut"];
+type PageDocument = components["schemas"]["Page_DocumentOut_"];
+
+export const documentKeys = {
+  lists: ["documents", "list"] as const,
+  detail: (id: string) => ["documents", "detail", id] as const,
+};
+
+export interface DocumentFilters {
+  clientId?: string;
+  status?: string;
+  documentType?: string;
+  receivedFrom?: string;
+  receivedTo?: string;
+}
+
+export function useDocuments(filters: DocumentFilters) {
+  const params = new URLSearchParams({ limit: "25" });
+  if (filters.clientId) params.set("client_id", filters.clientId);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.documentType) params.set("document_type", filters.documentType);
+  if (filters.receivedFrom) params.set("received_from", filters.receivedFrom);
+  if (filters.receivedTo) params.set("received_to", filters.receivedTo);
+  const base = params.toString();
+  return useInfiniteQuery({
+    queryKey: [...documentKeys.lists, filters],
+    queryFn: ({ pageParam }) =>
+      api.request<PageDocument>(
+        `/api/documents?${base}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    retry: false,
+  });
+}
+
+export function useDocument(documentId: string) {
+  return useQuery({
+    queryKey: documentKeys.detail(documentId),
+    queryFn: () => api.request<DocumentDetailOut>(`/api/documents/${documentId}`),
+    enabled: documentId.length > 0,
+    retry: false,
+  });
+}
+
+export function useClientOptions() {
+  return useQuery({
+    queryKey: ["clients", "select-options"],
+    queryFn: () => api.request<PageClient>("/api/clients?limit=100"),
+    retry: false,
+  });
+}
+
+export function useUploadDocument() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (formData: FormData) =>
+      api.request<DocumentOut>("/api/documents", { method: "POST", body: formData }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: documentKeys.lists });
+    },
+  });
+}

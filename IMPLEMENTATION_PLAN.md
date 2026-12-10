@@ -418,12 +418,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** filters/pagination contract tests; cross-tenant list returns empty; download requires permission and is short-lived.
 - **Phase:** CONTRACT · **Deps:** T-1.3
 
-### T-1.8 — Document inbox + upload UI — ⏳ TODO ← NEXT
+### T-1.8 — Document inbox + upload UI — ✅ DONE
 - **Scope:** inbox table, upload dialog, status chips, detail skeleton.
 - **Accept:** Playwright: upload PDF → row appears with RECEIVED; validation error rendered inline.
 - **Phase:** E2E · **Deps:** T-1.7,T-0.10
 
-### T-1.9 — Email intake (P1) — ⏳ TODO
+### T-1.9 — Email intake (P1) — ⏳ TODO ← NEXT
 - **Scope:** inbound webhook (provider-agnostic payload) + optional IMAP poller; sender→client resolution; attachments normalized into the same intake path.
 - **Accept:** duplicate delivery → one document; unknown sender → `CLIENT_UNRESOLVED`, never guessed.
 - **Phase:** INTEGRATION · **Deps:** T-1.3

@@ -140,3 +140,20 @@ describe("ApiClient session recovery", () => {
     expect(new Headers(init.headers).get("content-type")).toBe("application/json");
   });
 });
+
+describe("ApiClient FormData handling", () => {
+  it("does not force a JSON content type on FormData bodies", async () => {
+    const fetchFn = vi.fn(async (_input: string, _init?: RequestInit) =>
+      jsonResponse(201, { ok: true }),
+    );
+    const client = new ApiClient({ baseUrl: "http://api.test", fetchFn });
+    const form = new FormData();
+    form.append("client_id", "abc");
+
+    await client.request("/api/documents", { method: "POST", body: form });
+
+    const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new Headers(init.headers).has("content-type")).toBe(false);
+    expect(init.body).toBe(form);
+  });
+});

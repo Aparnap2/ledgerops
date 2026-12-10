@@ -7,6 +7,7 @@ import {
   loginSchema,
   normalizeGstin,
   periodFormSchema,
+  validateUploadFile,
 } from "./validation";
 
 describe("loginSchema", () => {
@@ -80,5 +81,21 @@ describe("periodFormSchema", () => {
     if (!bad.success) {
       expect(fieldErrors(bad.error).period_end).toContain("before");
     }
+  });
+});
+
+describe("validateUploadFile", () => {
+  const MAX = 1024;
+
+  it("accepts a supported in-size file", () => {
+    expect(validateUploadFile("bill.PDF", 100, MAX)).toBeNull();
+    expect(validateUploadFile("scan.png", MAX, MAX)).toBeNull();
+  });
+
+  it("rejects empty, unsupported and oversized files", () => {
+    expect(validateUploadFile("bill.pdf", 0, MAX)).toContain("empty");
+    expect(validateUploadFile("evil.exe", 10, MAX)).toContain("not accepted");
+    expect(validateUploadFile("bill.pdf", MAX + 1, MAX)).toContain("maximum size");
+    expect(validateUploadFile("no-extension", 10, MAX)).toContain("not accepted");
   });
 });
