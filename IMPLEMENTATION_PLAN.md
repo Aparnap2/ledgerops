@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 48
-- Completed: 7
-- Remaining: 41
+- Completed: 8
+- Remaining: 40
 - Current milestone: M0 — Foundation
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 48 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -48,8 +48,8 @@ provider, no mandatory paid infrastructure.
 - [x] T-0.5 Auth core — `78c9339`
 - [x] T-0.6 RBAC policy module — `b8fb1e4`
 - [x] T-0.7 Audit event writer — pending commit
-- [ ] T-0.8 Idempotency middleware ← NEXT
-- [ ] T-0.9 Tenants/memberships/clients API
+- [x] T-0.8 Idempotency service — `pending`
+- [ ] T-0.9 Tenants/memberships/clients API ← NEXT
 - [ ] T-0.10 Web shell + auth + clients UI
 - [ ] **Gate A** — IC-0: RLS + RBAC + audit proven
 - [ ] M1 (T-1.1…T-1.9) → **Gate B**
@@ -346,7 +346,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** audit row written inside the same transaction as the state change (rollback removes both); app role cannot mutate audit rows.
 - **Phase:** INTEGRATION · **Deps:** T-0.3
 
-### T-0.8 — Idempotency middleware — ⏳ TODO
+### T-0.8 — Idempotency middleware — ✅ DONE
 - **Added:** keys scoped by (tenant, key) with unique constraint; concurrent duplicate requests serialized and tested.
 - **Scope:** `idempotency_records` table + dependency for mutating endpoints: request hash, response replay, 409 on key reuse with different body.
 - **Accept:** duplicate POST returns the original response and creates one row; changed body with same key → 409.
