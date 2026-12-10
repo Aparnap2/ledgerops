@@ -33,15 +33,20 @@ def configure_dlq(database_url: str | None) -> None:
     _url_override = database_url
 
 
-def _resolve_url() -> str:
-    if _url_override:
-        return _url_override
+def resolve_sync_app_url() -> str:
+    """Synchronous psycopg URL for the application role (worker-side)."""
     settings = get_settings()
     return (
         make_url(settings.database_url)
         .set(drivername="postgresql+psycopg")
         .render_as_string(hide_password=False)
     )
+
+
+def _resolve_url() -> str:
+    if _url_override:
+        return _url_override
+    return resolve_sync_app_url()
 
 
 def _sanitized_payload(args: Any, kwargs: Any) -> str:

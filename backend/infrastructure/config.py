@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     s3_bucket: str = "ledgerops-documents"
     s3_region: str = "us-east-1"
     storage_backend: str = "local"  # local | s3
+    max_document_bytes: int = 25 * 1024 * 1024
     local_storage_root: str = ".data/storage"
 
     service_name: str = "ledgerops-api"

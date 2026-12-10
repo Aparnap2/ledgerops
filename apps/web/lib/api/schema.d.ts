@@ -171,6 +171,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Document */
+        post: operations["upload_document_api_documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/members": {
         parameters: {
             query?: never;
@@ -267,6 +284,24 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Body_upload_document_api_documents_post */
+        Body_upload_document_api_documents_post: {
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** Period Id */
+            period_id?: string | null;
+            /** Document Type */
+            document_type?: string | null;
+            settings: components["schemas"]["Settings"];
+        };
         /** ClientCreate */
         ClientCreate: {
             /** Legal Name */
@@ -468,6 +503,146 @@ export interface components {
              * Format: date-time
              */
             access_expires_at: string;
+        };
+        /** Settings */
+        Settings: {
+            /**
+             * Environment
+             * @default local
+             */
+            environment: string;
+            /**
+             * Log Level
+             * @default INFO
+             */
+            log_level: string;
+            /**
+             * Database Url
+             * @default postgresql+asyncpg://ledgerops_app:ledgerops_app_local_dev@localhost:5434/ledgerops
+             */
+            database_url: string;
+            /**
+             * Database Url Sync
+             * @default postgresql+psycopg://ledgerops_owner:ledgerops_local_dev@localhost:5434/ledgerops
+             */
+            database_url_sync: string;
+            /**
+             * Redis Url
+             * @default redis://localhost:6381/0
+             */
+            redis_url: string;
+            /**
+             * App Database User
+             * @default ledgerops_app
+             */
+            app_database_user: string;
+            /**
+             * App Database Password
+             * Format: password
+             * @default **********
+             */
+            app_database_password: string;
+            /**
+             * S3 Endpoint Url
+             * @default http://localhost:9002
+             */
+            s3_endpoint_url: string;
+            /**
+             * S3 Access Key Id
+             * @default ledgerops
+             */
+            s3_access_key_id: string;
+            /**
+             * S3 Secret Access Key
+             * Format: password
+             * @default **********
+             */
+            s3_secret_access_key: string;
+            /**
+             * S3 Bucket
+             * @default ledgerops-documents
+             */
+            s3_bucket: string;
+            /**
+             * S3 Region
+             * @default us-east-1
+             */
+            s3_region: string;
+            /**
+             * Storage Backend
+             * @default local
+             */
+            storage_backend: string;
+            /**
+             * Max Document Bytes
+             * @default 26214400
+             */
+            max_document_bytes: number;
+            /**
+             * Local Storage Root
+             * @default .data/storage
+             */
+            local_storage_root: string;
+            /**
+             * Service Name
+             * @default ledgerops-api
+             */
+            service_name: string;
+            /**
+             * Service Version
+             * @default 0.1.0
+             */
+            service_version: string;
+            /**
+             * Otel Traces Exporter
+             * @default none
+             */
+            otel_traces_exporter: string;
+            /** Otel Exporter Otlp Endpoint */
+            otel_exporter_otlp_endpoint?: string | null;
+            /**
+             * Web Origin
+             * @default http://localhost:3000
+             */
+            web_origin: string;
+            /**
+             * Cookie Secure
+             * @default false
+             */
+            cookie_secure: boolean;
+            /** Cookie Domain */
+            cookie_domain?: string | null;
+            /**
+             * Refresh Token Grace Seconds
+             * @default 10
+             */
+            refresh_token_grace_seconds: number;
+            /**
+             * Jwt Secret
+             * Format: password
+             * @default **********
+             */
+            jwt_secret: string;
+            /**
+             * Jwt Issuer
+             * @default ledgerops
+             */
+            jwt_issuer: string;
+            /**
+             * Jwt Audience
+             * @default ledgerops-api
+             */
+            jwt_audience: string;
+            /**
+             * Access Token Ttl Seconds
+             * @default 900
+             */
+            access_token_ttl_seconds: number;
+            /**
+             * Refresh Token Ttl Seconds
+             * @default 604800
+             */
+            refresh_token_ttl_seconds: number;
         };
         /**
          * TenantRole
@@ -917,6 +1092,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PeriodOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_document_api_documents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_document_api_documents_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -211,5 +211,6 @@ def payload_for(event: RelayEvent) -> Mapping[str, Any]:
         "aggregate_type": event.aggregate_type,
         "aggregate_id": str(event.aggregate_id),
         "event_type": event.event_type,
+        "correlation_id": event.correlation_id,
         "payload": event.payload,
     }

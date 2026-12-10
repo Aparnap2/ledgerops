@@ -205,6 +205,25 @@ class S3Storage:
             raise StorageUnavailableError(f"delete failed for {key}: {exc}") from exc
         logger.info("storage.delete", key=key)
 
+    async def copy(self, source_key: str, destination_key: str) -> None:
+        validate_key(source_key)
+        validate_key(destination_key)
+        try:
+            await self._run(
+                self._client.copy_object,
+                Bucket=self._bucket,
+                Key=destination_key,
+                CopySource={"Bucket": self._bucket, "Key": source_key},
+            )
+        except (BotoCoreError, ClientError) as exc:
+            raise StorageUnavailableError(
+                f"copy failed {source_key} -> {destination_key}: {exc}"
+            ) from exc
+
+    async def move(self, source_key: str, destination_key: str) -> None:
+        await self.copy(source_key, destination_key)
+        await self.delete(source_key)
+
     def presign_get(self, key: str, *, expires_seconds: int = 60) -> str:
         validate_key(key)
         if not 1 <= expires_seconds <= 3600:

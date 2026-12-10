@@ -121,6 +121,23 @@ class LocalFileStorage:
         self._path_for(key).unlink(missing_ok=True)
         logger.info("storage.delete", key=key)
 
+    async def copy(self, source_key: str, destination_key: str) -> None:
+        destination = self._path_for(destination_key)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self._root / ".tmp" / f"{uuid.uuid4().hex}.copy"
+        async with await anyio.Path(tmp_path).open("wb") as out:
+            async for chunk in self.get_stream(source_key):
+                await out.write(chunk)
+        tmp_path.replace(destination)
+
+    async def move(self, source_key: str, destination_key: str) -> None:
+        source = self._path_for(source_key)
+        destination = self._path_for(destination_key)
+        if not source.is_file():
+            raise StorageNotFoundError(f"object not found: {source_key}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        source.replace(destination)
+
     def presign_get(self, key: str, *, expires_seconds: int = 60) -> str:
         validate_key(key)
         raise StorageNotSupportedError(

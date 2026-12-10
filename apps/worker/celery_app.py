@@ -260,5 +260,6 @@ def _on_task_retry(
 
 
 # Register built-in tasks (ping) on import.
+from apps.worker import document_tasks as _document_tasks  # noqa: E402,F401
 from apps.worker import outbox_tasks as _outbox_tasks  # noqa: E402,F401
 from apps.worker import tasks as _tasks  # noqa: E402,F401

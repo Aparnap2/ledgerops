@@ -88,6 +88,14 @@ class StorageBackend(Protocol):
         """Delete if present; missing objects are not an error."""
         ...
 
+    async def copy(self, source_key: str, destination_key: str) -> None:
+        """Copy an existing object to a new key."""
+        ...
+
+    async def move(self, source_key: str, destination_key: str) -> None:
+        """Move an object (copy + delete source)."""
+        ...
+
     def presign_get(self, key: str, *, expires_seconds: int = 60) -> str:
         """Short-lived signed GET URL (S3 backend)."""
         ...
