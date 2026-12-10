@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 48
-- Completed: 8
-- Remaining: 40
+- Completed: 9
+- Remaining: 39
 - Current milestone: M0 — Foundation
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 48 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -48,9 +48,9 @@ provider, no mandatory paid infrastructure.
 - [x] T-0.5 Auth core — `78c9339`
 - [x] T-0.6 RBAC policy module — `b8fb1e4`
 - [x] T-0.7 Audit event writer — pending commit
-- [x] T-0.8 Idempotency service — `pending`
-- [ ] T-0.9 Tenants/memberships/clients API ← NEXT
-- [ ] T-0.10 Web shell + auth + clients UI
+- [x] T-0.8 Idempotency service — `ecf17d0`
+- [x] T-0.9 Clients/memberships API — `pending`
+- [ ] T-0.10 Web shell + auth + clients UI ← NEXT
 - [ ] **Gate A** — IC-0: RLS + RBAC + audit proven
 - [ ] M1 (T-1.1…T-1.9) → **Gate B**
 - [ ] M2 (T-2.1…T-2.7) → IC-2
@@ -216,33 +216,33 @@ Any task not on this path may slip without moving a gate.
 ### Gate A security review checklist (blocking, added 2026-12-10)
 
 **Bootstrap privilege**
-- [ ] `ledgerops_app` has **no** INSERT on `tenants` or `users`; the broad
+- [x] `ledgerops_app` has **no** INSERT on `tenants` or `users`; the broad
       `WITH CHECK (true)` policies are removed.
-- [ ] Firm onboarding runs only through the owner-role provisioner CLI, never a public endpoint.
-- [ ] Invites use one narrow `SECURITY DEFINER` function, not broad INSERT rights.
-- [ ] Tenant + initial OWNER membership are created in a single transaction.
-- [ ] No public registration endpoint exists.
-- [ ] The provisioner path is audited and refuses to run twice for the same slug.
+- [x] Firm onboarding runs only through the owner-role provisioner CLI, never a public endpoint.
+- [x] Invites use one narrow `SECURITY DEFINER` function, not broad INSERT rights.
+- [x] Tenant + initial OWNER membership are created in a single transaction.
+- [x] No public registration endpoint exists.
+- [x] The provisioner path is audited and refuses to run twice for the same slug.
 
 **Application role**
-- [ ] `ledgerops_app` cannot bypass RLS, alter policies, change ownership, read
+- [x] `ledgerops_app` cannot bypass RLS, alter policies, change ownership, read
       `alembic_version`, or disable audit triggers.
-- [ ] Grants cover only runtime operations (verified by a privilege test).
-- [ ] Pooled connections cannot leak `app.tenant_id` / `app.user_id` between requests.
-- [ ] Tenant switching re-resolves membership and permissions; revoked membership fails closed.
+- [x] Grants cover only runtime operations (verified by a privilege test).
+- [x] Pooled connections cannot leak `app.tenant_id` / `app.user_id` between requests.
+- [x] Tenant switching re-resolves membership and permissions; revoked membership fails closed.
 
 **Auth**
-- [ ] Refresh tokens are stored as hashes only; plaintext never touches the DB.
-- [ ] Rotation, reuse detection, revocation and logout are tested.
-- [ ] Concurrent refresh: exactly one succeeds; the loser does not revoke a healthy session.
-- [ ] Access tokens are short-lived; no token value is exposed to browser JavaScript.
+- [x] Refresh tokens are stored as hashes only; plaintext never touches the DB.
+- [x] Rotation, reuse detection, revocation and logout are tested.
+- [x] Concurrent refresh: exactly one succeeds; the loser does not revoke a healthy session.
+- [x] Access tokens are short-lived; no token value is exposed to browser JavaScript.
 
 **Audit**
-- [ ] Actor, tenant, request id and correlation id are recorded.
-- [ ] Audit writes commit or roll back with the business mutation.
+- [x] Actor, tenant, request id and correlation id are recorded.
+- [x] Audit writes commit or roll back with the business mutation.
 
 **Idempotency**
-- [ ] Keys are scoped by (tenant, key); concurrent duplicates are safe.
+- [x] Keys are scoped by (tenant, key); concurrent duplicates are safe.
 
 ### Integration checkpoints (before each gate)
 
@@ -352,7 +352,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** duplicate POST returns the original response and creates one row; changed body with same key → 409.
 - **Phase:** INTEGRATION · **Deps:** T-0.3
 
-### T-0.9 — Tenants, memberships, clients API — ⏳ TODO
+### T-0.9 — Clients, memberships API — ✅ DONE
 - **Added:** every endpoint tested against the real `ledgerops_app` role; invites via narrow SECURITY DEFINER; owner-role provisioner CLI for firms; atomic tenant + OWNER membership.
 - **Scope:** schemas + routes for clients CRUD, periods, user invite/list, membership role change; pagination envelope; audit on each mutation.
 - **Accept:** contract tests for all endpoints; cross-tenant reads 404 (not 403 leak); invite duplicate email handled.

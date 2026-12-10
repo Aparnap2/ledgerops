@@ -12,6 +12,8 @@ from apps.api.errors import register_error_handlers
 from apps.api.middleware.csrf import OriginGuardMiddleware
 from apps.api.middleware.request_context import RequestContextMiddleware
 from apps.api.routes.auth import router as auth_router
+from apps.api.routes.clients import router as clients_router
+from apps.api.routes.members import router as members_router
 from backend.infrastructure.cache import check_redis, close_redis
 from backend.infrastructure.config import Settings, get_settings
 from backend.infrastructure.database.engine import check_database, dispose_engine
@@ -55,6 +57,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_error_handlers(app)
     app.include_router(auth_router)
+    app.include_router(clients_router)
+    app.include_router(members_router)
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:
