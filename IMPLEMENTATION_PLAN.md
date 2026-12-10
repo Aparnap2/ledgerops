@@ -49,7 +49,7 @@ provider, no mandatory paid infrastructure.
 - [x] T-0.6 RBAC policy module — `b8fb1e4`
 - [x] T-0.7 Audit event writer — pending commit
 - [x] T-0.8 Idempotency service — `ecf17d0`
-- [x] T-0.9 Clients/memberships API — `pending`
+- [x] T-0.9 Clients/memberships API — `831ff91`
 - [ ] T-0.10 Web shell + auth + clients UI ← NEXT
 - [ ] **Gate A** — IC-0: RLS + RBAC + audit proven
 - [ ] M1 (T-1.1…T-1.9) → **Gate B**
@@ -352,7 +352,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** duplicate POST returns the original response and creates one row; changed body with same key → 409.
 - **Phase:** INTEGRATION · **Deps:** T-0.3
 
-### T-0.9 — Clients, memberships API — ✅ DONE
+### T-0.9 — Clients, memberships API — ✅ DONE (`831ff91`)
 - **Added:** every endpoint tested against the real `ledgerops_app` role; invites via narrow SECURITY DEFINER; owner-role provisioner CLI for firms; atomic tenant + OWNER membership.
 - **Scope:** schemas + routes for clients CRUD, periods, user invite/list, membership role change; pagination envelope; audit on each mutation.
 - **Accept:** contract tests for all endpoints; cross-tenant reads 404 (not 403 leak); invite duplicate email handled.
