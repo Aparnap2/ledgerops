@@ -388,7 +388,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** round-trip put/get/delete on both backends; no public bucket; signed URL expires.
 - **Phase:** INTEGRATION · **Deps:** T-0.1
 
-### T-1.2 — Documents schema — ⏳ TODO ← NEXT
+### T-1.2 — Documents schema — ✅ DONE
 - **Scope:** migration 0003: `document_versions`, `documents` with composite FKs, status enum, sha256, size check, tenant-aware indexes.
 - **Accept:** migration up/down; a document cannot reference another tenant's client (FK rejects).
 - **Phase:** INTEGRATION · **Deps:** T-0.3,T-0.4
@@ -398,7 +398,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** spec §12.2 intake cases pass (valid, bad ext, MIME mismatch, empty, oversize); storage written only after DB commit or compensating delete on failure.
 - **Phase:** INTEGRATION · **Deps:** T-1.1,T-1.2,T-0.7,T-0.8
 
-### T-1.4 — Queue foundation — ⏳ TODO
+### T-1.4 — Queue foundation — ⏳ TODO ← NEXT
 - **Scope:** Celery app, Redis broker, task base class with correlation propagation, retries 3 + exp backoff, time limits, acks_late, prefetch 1, DLQ table + failed-task handler, worker healthcheck.
 - **Accept:** a poisoned task lands in DLQ after 3 attempts, not lost; retries carry the same correlation id.
 - **Phase:** INTEGRATION · **Deps:** T-0.2

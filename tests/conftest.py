@@ -126,6 +126,14 @@ def seeded_tenants(migrated_database: Config, test_database_url: URL) -> Iterato
             {"ids": [ids["tenant_a"], ids["tenant_b"]]},
         )
         conn.execute(
+            text("DELETE FROM document_versions WHERE tenant_id = ANY(:ids)"),
+            {"ids": [ids["tenant_a"], ids["tenant_b"]]},
+        )
+        conn.execute(
+            text("DELETE FROM documents WHERE tenant_id = ANY(:ids)"),
+            {"ids": [ids["tenant_a"], ids["tenant_b"]]},
+        )
+        conn.execute(
             text("DELETE FROM accounting_periods WHERE tenant_id = ANY(:ids)"),
             {"ids": [ids["tenant_a"], ids["tenant_b"]]},
         )
@@ -194,6 +202,10 @@ def seeded_user(migrated_database: Config, test_database_url: URL) -> Iterator[d
     yield ids
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM audit_events WHERE tenant_id = :t"), {"t": ids["tenant"]})
+        conn.execute(
+            text("DELETE FROM document_versions WHERE tenant_id = :t"), {"t": ids["tenant"]}
+        )
+        conn.execute(text("DELETE FROM documents WHERE tenant_id = :t"), {"t": ids["tenant"]})
         conn.execute(
             text("DELETE FROM accounting_periods WHERE tenant_id = :t"), {"t": ids["tenant"]}
         )

@@ -42,6 +42,7 @@ class AccountingPeriod(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         ),
         CheckConstraint("period_end >= period_start", name="period_end_after_start"),
         UniqueConstraint("tenant_id", "client_id", "period_start", "period_end"),
+        UniqueConstraint("tenant_id", "id", name="uq_accounting_periods_tenant_id_id"),
     )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(
