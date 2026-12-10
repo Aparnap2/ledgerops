@@ -1,0 +1,585 @@
+# IMPLEMENTATION_PLAN.md — LedgerOps
+
+_Last updated: 2026-12-10 by planning agent (draft, awaiting approval)_
+
+## Goal
+
+Build the LedgerOps MVP: a multi-tenant, auditable document-processing
+workflow for accounting firms, proven end to end on one vertical slice
+(purchase invoice intake → extraction → validation → human approval →
+export) before widening scope.
+
+Source of truth for requirements: `LedgerOps_Product_Engineering_Specification.md`.
+No external task tracker is configured, so this file is the task source of truth.
+One task per Ralph iteration. No commit on red.
+
+## Status
+
+- Total tasks: 48
+- Completed: 0
+- Remaining: 48
+- Current milestone: M0 — Foundation
+- **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
+- **Scope: all 48 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
+- Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
+- Parallelism: only across independent workstreams after contracts are frozen.
+
+### Approval decisions (locked)
+
+1. **A (revised)** — Build all 48 tasks, M0–M6. Do not stop permanently at Gate V; Gate V stays a mandatory acceptance milestone.
+2. **A** — Autonomous inside a milestone; stop and report at every gate.
+3. **A** — Stub extractor + Tesseract only. No paid AI API before Gate V (and none required after).
+4. **A** — Self-hosted JWT + argon2id.
+5. **A** — UI built alongside each milestone.
+
+Amendment: parallelize independent workstreams, serialize migrations and
+shared-file edits, and run integration checkpoints before every gate.
+
+Constraint: OSS-first, free-tier friendly, locally runnable. No paid AI
+provider, no mandatory paid infrastructure.
+
+### Live todo
+
+- [ ] T-0.1 Repo scaffold + quality gates ← IN PROGRESS
+- [ ] T-0.2 Config, logging, error envelope, request IDs
+- [ ] T-0.3 DB core + M0 migration
+- [ ] T-0.4 RLS + app role
+- [ ] T-0.5 Auth core
+- [ ] T-0.6 RBAC policy module
+- [ ] T-0.7 Audit event writer
+- [ ] T-0.8 Idempotency middleware
+- [ ] T-0.9 Tenants/memberships/clients API
+- [ ] T-0.10 Web shell + auth + clients UI
+- [ ] **Gate A** — IC-0: RLS + RBAC + audit proven
+- [ ] M1 (T-1.1…T-1.9) → **Gate B**
+- [ ] M2 (T-2.1…T-2.7) → IC-2
+- [ ] M3 (T-3.1…T-3.6) → **Gate C**
+- [ ] M4 (T-4.1…T-4.8) → **Gate V**, then **Gate E**
+- [ ] M5 (T-5.1…T-5.4) → **Gate D1**
+- [ ] M6 (T-6.1…T-6.6) → **Gate D2** (pilot-ready)
+
+## Locked technical decisions
+
+| Area | Decision |
+|---|---|
+| Repo shape | Monorepo exactly per spec §5.2 (apps/api, apps/worker, apps/web, backend/, contracts/, migrations/, tests/, infrastructure/, docs/) |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2.x, Alembic, Pydantic v2, pydantic-settings, structlog, uvicorn |
+| Python tooling | `uv` only (no pip/poetry). Ruff + format, `mypy --strict` |
+| Frontend | Next.js App Router, TypeScript strict, Tailwind, TanStack Query, `zod`, Biome + `tsc --noEmit` |
+| JS tooling | `pnpm` only (no npm/yarn) |
+| Database | PostgreSQL 17 (container), UUID PKs, JSONB, UTC timestamptz, Alembic migrations |
+| Tenant isolation | Two DB roles: migration owner + non-superuser `ledgerops_app`. RLS with transaction-scoped `app.tenant_id`, plus service-layer scoping |
+| Async work | Celery + Redis (spec §6.5), transactional outbox, bounded retries (3), DLQ table, worker leases |
+| Files | Storage abstraction: local FS (dev/unit) + S3-compatible RustFS (integration/prod). Private only, short-lived presigned downloads |
+| Auth | Self-hosted: argon2id passwords, JWT access (15 min) + rotating refresh (7 d), httpOnly cookies for web, Bearer for API. Tenant from membership, never from request body |
+| Money | `Decimal` end to end; `NUMERIC(18,4)` in DB; decimal strings in JSON. No floats |
+| AI | `DocumentExtractor` / `OCRProvider` protocols. Fixture-driven stub adapter for all tests + Tesseract local OCR. **No paid provider in this run.** |
+| Observability | structlog JSON logs, request/correlation IDs, OpenTelemetry traces, health/readiness endpoints |
+| CI | GitHub Actions: typecheck, lint, unit, integration (real Postgres + RLS), security, e2e |
+
+### Local ports (avoid host conflicts)
+
+`5432`/`6379`/`5433`/`6380` are already used by other local projects, so:
+
+| Service | Host port |
+|---|---|
+| Postgres 17 | `5434` |
+| Redis 7 | `6381` |
+| RustFS S3 API | `9002` |
+| RustFS console | `9003` |
+
+Pinned versions observed 2026-12-10: Next.js `16.5.1`, Tailwind `4.3.5`,
+Biome `2.6.10`. Python deps resolved by `uv` at scaffold time and locked
+in `uv.lock`.
+
+## Parallel execution strategy
+
+Work is split into workstreams with disjoint file ownership. A workstream
+may start only when its **prerequisites are merged**, its **contracts are
+frozen**, and it owns the files it touches.
+
+### M0 — Foundation
+
+| WS | Tasks | Files owned | Prereq |
+|---|---|---|---|
+| 0A DB & migrations | T-0.3, T-0.4 | `migrations/**`, `backend/infrastructure/database/**` | T-0.1 |
+| 0B API core | T-0.2, T-0.8 | `apps/api/**` (non-route), `backend/infrastructure/idempotency/**` | T-0.1 |
+| 0C Auth & RBAC | T-0.5, T-0.6, T-0.7 | `backend/application/policies/**`, `backend/domain/audit/**`, `apps/api/auth/**` | T-0.3 |
+| 0D Clients API | T-0.9 | `apps/api/routes/clients*`, `backend/domain/clients/**` | 0A, 0C |
+| 0E Web shell | T-0.10 | `apps/web/**` | T-0.9 (contracts) |
+
+Rule: **0A is the only migration owner in M0.** 0B and 0C may write code
+but must not add Alembic revisions until 0A hands off. 0E starts against
+the published OpenAPI contract, not a guessed shape.
+
+### M1 — Document infrastructure
+
+| WS | Tasks | Files owned | Prereq |
+|---|---|---|---|
+| 1A Storage | T-1.1 | `backend/infrastructure/storage/**` | T-0.1 |
+| 1B Queue + outbox | T-1.4, T-1.5 | `apps/worker/**`, `backend/infrastructure/queue/**` | T-0.2 |
+| 1C Documents schema | T-1.2 | migration batch 2 only | Gate A |
+| 1D Upload | T-1.3 | `apps/api/routes/documents.py`, `backend/domain/documents/**` | 1A, 1C, T-0.7, T-0.8 |
+| 1E Reprocess + inbox | T-1.6, T-1.7 | `backend/application/use_cases/documents/**` | 1D, 1B |
+| 1F Inbox UI | T-1.8 | `apps/web/**` | 1E, T-0.10 |
+| 1G Email intake (P1) | T-1.9 | `backend/infrastructure/email/**` | 1D |
+
+Rule: 1A, 1B, 1C can run concurrently (no shared files). Migration batch
+2 is authored by **one owner** after Gate A. 1D waits for all three.
+
+### M2 — AI processing
+
+| WS | Tasks | Files owned | Prereq |
+|---|---|---|---|
+| 2A Extraction contracts | T-2.1 | `contracts/extraction/**` | T-0.1 |
+| 2B State machine | T-2.2 | `backend/domain/workflows/**` | T-0.7 |
+| 2C Stub adapter + tasks | T-2.3 | `backend/infrastructure/ai/**` | 2A, 2B, T-1.5 |
+| 2D OCR | T-2.4 | `backend/infrastructure/ai/ocr/**` | 2C |
+| 2E Evaluation dataset | T-2.6 | `evals/**`, `tests/fixtures/gold/**` | 2A |
+| 2F Classification handling | T-2.7 | `backend/domain/documents/classification*` | 2B, 2C |
+
+Rule: **extraction schema (2A) freezes first**; 2C and 2E may then run in
+parallel because they share only the frozen schema artifact. 2D waits for
+the OCR protocol from 2C.
+
+### M3 — Validation and exceptions
+
+| WS | Tasks | Files owned | Prereq |
+|---|---|---|---|
+| 3A Rules engine | T-3.1 | `backend/validation/engine.py`, `registry.py` | 2A |
+| 3B Rule implementations | T-3.2 | `backend/validation/rules/**` | 3A |
+| 3C Duplicate detection | T-3.3 | `backend/validation/duplicates/**` | 3A |
+| 3D Exception lifecycle | T-3.4 | migration batch 3, `backend/domain/exceptions/**` | 3B, T-0.7 |
+| 3E Exception + task API | T-3.5 | `apps/api/routes/{exceptions,tasks}.py` | 3D, T-0.6 |
+| 3F Exceptions UI | T-3.6 | `apps/web/**` | 3E, T-1.8 |
+
+Rule: 3B and 3C run in parallel (separate rule modules). 3D owns the only
+migration in M3. 3E may scaffold routes from OpenAPI before 3D lands, but
+merges after.
+
+### M4 — Human operations
+
+| WS | Tasks | Files owned | Prereq |
+|---|---|---|---|
+| 4A Review bundle | T-4.1 | `apps/api/routes/review.py` | 3E, 2C |
+| 4B Correction | T-4.2 | `backend/application/use_cases/corrections/**` | 4A, 3D |
+| 4C Approval | T-4.3 | migration batch 4, `backend/domain/approvals/**` | 4B, T-0.6 |
+| 4D Export | T-4.4 | `backend/application/use_cases/exports/**` | 4C, 1A |
+| 4E Review UI | T-4.5 | `apps/web/**` | 4D |
+| 4F Checklists (FR-013) | T-4.6 | migration batch 5, `backend/domain/checklists/**` | 4E |
+| 4G Follow-ups (P1) | T-4.7 | `backend/domain/followups/**` | 4F |
+| 4H Checklist UI | T-4.8 | `apps/web/**` | 4G |
+
+Rule: 4A→4D is the approval chain and is **strictly serial**. 4F may start
+contracts-only once Gate V passes; it must not share a migration with 4C.
+Approvals and exports are never parallelized against each other.
+
+### M5 — Reporting (4 parallel tracks)
+
+| WS | Tasks | Files owned | Prereq |
+|---|---|---|---|
+| 5A Dashboard API | T-5.1 | `apps/api/routes/dashboard.py` | Gate V |
+| 5B Audit search | T-5.3 | `apps/api/routes/audit.py` | T-0.7 |
+| 5C Metrics + ROI | T-5.2 | `backend/application/metrics/**` | 5A |
+| 5D Reporting UI | T-5.4 | `apps/web/**` | 5A, 5B, 5C |
+
+Rule: 5A, 5B, 5C share **no files** and run concurrently. 5C consumes the
+dashboard response contract, not its implementation. 5D is the only
+integration point.
+
+### M6 — Pilot readiness (parallel)
+
+| WS | Tasks | Files owned | Prereq |
+|---|---|---|---|
+| 6A Security suite | T-6.1 | `tests/security/**` | Gate V |
+| 6B Chaos suite | T-6.2 | `tests/integration/chaos/**` | T-4.4 |
+| 6C Observability | T-6.3 | `backend/infrastructure/observability/**` | 5A |
+| 6D CI/CD | T-6.4 | `.github/**`, `infrastructure/**` | T-6.1, T-6.2 |
+| 6E Backup + runbook | T-6.5 | `scripts/backup/**`, `docs/RUNBOOK.md` | 6D |
+| 6F Docs + ADRs | T-6.6 | `docs/**` | 6E |
+
+Rule: 6A, 6B, 6C, and **doc drafting** run in parallel. 6D merges them into
+one pipeline. 6F is prepared progressively from M0 and finalized last.
+
+### Critical path
+
+`T-0.1 → T-0.3 → T-0.4 → T-0.5/0.6 → T-0.9 → T-0.10`
+`→ T-1.2 → T-1.3 → T-1.4/1.5 → T-1.7 → T-1.8`
+`→ T-2.1 → T-2.2 → T-2.3 → T-3.1 → T-3.2 → T-3.3 → T-3.4 → T-3.5`
+`→ T-4.1 → T-4.2 → T-4.3 → T-4.4 → T-4.5`
+`→ T-5.1 → T-5.4 → T-6.1/6.2 → T-6.4 → T-6.5 → T-6.6`
+
+Any task not on this path may slip without moving a gate.
+
+### Integration checkpoints (before each gate)
+
+| Checkpoint | Runs | Must prove |
+|---|---|---|
+| IC-0 | before Gate A | migrations up/down, RLS cross-tenant denial, RBAC matrix, audit immutability |
+| IC-1 | before Gate B | upload→storage→queue→audit, crash-safe retry, no duplicate effects |
+| IC-2 | before Gate C | deterministic rules, duplicate candidates never auto-resolved, exception idempotency |
+| IC-3 | before Gate V | full §21 slice + §12.5 e2e, approval gating, export hash |
+| IC-4 | before Gate E | checklists + follow-ups, readiness math |
+| IC-5 | before Gate D1 | dashboard numbers reconcile, ROI formulas, audit search permissions |
+| IC-6 | before Gate D2 | security 12/12, chaos invariants, backup restore drill, CI green |
+
+### Parallel-work conflict rules (non-negotiable)
+
+1. **One migration owner.** Only one workstream may create/modify an
+   Alembic revision at a time. Revisions are numbered in a reserved batch;
+   `down_revision` is set by that owner only.
+2. **Contract-first.** OpenAPI schemas, extraction schema, event payloads
+   and shared TypeScript/Pydantic types are frozen and committed before any
+   dependent workstream starts. A change requires a decision-log entry.
+3. **Module ownership.** No workstream edits a directory it does not own.
+4. **Shared-file lock list** — never edited concurrently:
+   `pyproject.toml`, `uv.lock`, `pnpm-lock.yaml`, root `package.json`,
+   `pnpm-workspace.yaml`, `docker-compose.yml`, `.env.example`, `Makefile`,
+   `apps/api/main.py`, `apps/web/package.json`, `apps/web/tsconfig.json`,
+   Alembic `env.py`. Changes go through an explicit integration task.
+5. **Isolated green tests first.** A workstream merges only when its own
+   test subset passes locally; the integration checkpoint then runs the
+   full gate set.
+6. **Gates are never bypassed.** Parallelism is a scheduling choice, not a
+   quality waiver. RLS, RBAC, approval and audit requirements are fixed.
+7. **OSS-first.** No paid provider, hosted service or proprietary
+   dependency may become required to pass CI or run locally.
+
+### Preparation alongside implementation
+
+These start early and are not postponed to M6:
+- `docs/` drafts per milestone (updated in the same commit as the feature).
+- Gold evaluation fixtures seeded from M2, expanded during M3.
+- Security test design written during M1, implemented in T-6.1.
+- Deploy/CI templates drafted in M0, completed in T-6.4.
+- Runbook entries written when the failure mode is implemented.
+
+
+
+```
+uv run ruff format --check . && uv run ruff check .
+uv run mypy --strict backend apps/api apps/worker
+uv run pytest -m "not integration and not e2e"
+(cd apps/web && pnpm biome check . && pnpm tsc --noEmit)
+# integration/e2e only when declared by the task
+```
+
+Definition of Done = spec §17 checklist + gates green + atomic
+conventional commit + this file updated + learning appended to AGENTS.md §13.
+
+---
+
+## M0 — Foundation (multi-tenant skeleton, auth, RBAC, clients)
+
+### T-0.1 — Repo scaffold + quality gates — ⏳ TODO
+- **Scope:** dir tree per §5.2; root `pyproject.toml` (uv), `pnpm-workspace.yaml`; `.env.example`; `docker-compose.yml` (postgres:17, redis:7, minio); Makefile/scripts for gates; `.gitignore`; `git init`; pre-commit (ruff/format/biome) + pre-push (full gates) hooks.
+- **Accept:** `uv sync` and `pnpm install` succeed from clean clone; `make gates` passes on the empty skeleton; containers start healthy.
+- **Phase:** UNIT · **Deps:** none
+
+### T-0.2 — Config, logging, error envelope, request IDs — ⏳ TODO
+- **Scope:** pydantic-settings config; structlog JSON logging with secret redaction; global exception handlers returning `{"error": {code,message,request_id,details}}`; request-id + correlation-id middleware; `/health` `/ready`.
+- **Accept:** unit tests for envelope shape, correlation propagation, redaction; no secrets in logs.
+- **Phase:** UNIT · **Deps:** T-0.1
+
+### T-0.3 — DB core + M0 migration — ⏳ TODO
+- **Scope:** async engine/session; declarative base with UUID PK, timestamptz mixins; Alembic init; migration 0001 for `tenants`, `users`, `memberships`, `clients`, `accounting_periods` incl. composite tenant-aware FKs and indexes.
+- **Accept:** migration applies + downgrades cleanly on PG17; model↔schema parity test; UTC-only timestamps.
+- **Phase:** INTEGRATION · **Deps:** T-0.1
+
+### T-0.4 — RLS + app role — ⏳ TODO
+- **Scope:** migration 0002 creating `ledgerops_app` (NOLOGIN, no BYPASSRLS), grants, `ENABLE ROW LEVEL SECURITY` + policies reading `current_setting('app.tenant_id')`; session helper that sets it per transaction; CI bootstrap creates role passwords.
+- **Accept:** connecting as the real app role, tenant A sees zero rows of tenant B for every M0 table; missing tenant context sees zero rows (fail closed).
+- **Phase:** INTEGRATION · **Deps:** T-0.3
+
+### T-0.5 — Auth core — ⏳ TODO
+- **Scope:** argon2id hashing; JWT mint/verify with `iss`/`aud`; login, refresh (rotation + reuse detection), logout; `current_user` dependency; `tenant_context` dependency resolving active membership.
+- **Accept:** unit tests for expiry, bad signature, refresh reuse; tenant id is never accepted from request payload.
+- **Phase:** UNIT · **Deps:** T-0.3
+
+### T-0.6 — RBAC policy module — ⏳ TODO
+- **Scope:** permission enum + role→permission matrix from §13.1; `require_permission` dependency; deny-by-default; configurable manager-approval flag per tenant.
+- **Accept:** exhaustive matrix test — every role × action asserted; bookkeeper cannot approve/export; client user limited to own client.
+- **Phase:** UNIT · **Deps:** T-0.5
+
+### T-0.7 — Audit event writer — ⏳ TODO
+- **Scope:** `audit_events` migration (append-only), writer service accepting actor/action/before/after/correlation, DB trigger blocking UPDATE/DELETE for app role.
+- **Accept:** audit row written inside the same transaction as the state change (rollback removes both); app role cannot mutate audit rows.
+- **Phase:** INTEGRATION · **Deps:** T-0.3
+
+### T-0.8 — Idempotency middleware — ⏳ TODO
+- **Scope:** `idempotency_records` table + dependency for mutating endpoints: request hash, response replay, 409 on key reuse with different body.
+- **Accept:** duplicate POST returns the original response and creates one row; changed body with same key → 409.
+- **Phase:** INTEGRATION · **Deps:** T-0.3
+
+### T-0.9 — Tenants, memberships, clients API — ⏳ TODO
+- **Scope:** schemas + routes for clients CRUD, periods, user invite/list, membership role change; pagination envelope; audit on each mutation.
+- **Accept:** contract tests for all endpoints; cross-tenant reads 404 (not 403 leak); invite duplicate email handled.
+- **Phase:** CONTRACT · **Deps:** T-0.4,T-0.6,T-0.7,T-0.8
+
+### T-0.10 — Web shell + auth + clients UI — ⏳ TODO
+- **Scope:** Next app, layout/nav per §11.2, login page, typed API client, auth guard, clients list/create/detail.
+- **Accept:** Playwright smoke: login → create client → see it listed; `tsc`/Biome clean.
+- **Phase:** E2E · **Deps:** T-0.9
+
+---
+
+## M1 — Document infrastructure (intake, storage, queue, outbox)
+
+### T-1.1 — Storage abstraction — ⏳ TODO
+- **Scope:** `StorageBackend` protocol; local FS + S3/RustFS impls; content-addressed keys; streaming upload; presigned GET (60 s); path-traversal + key-leak guards.
+- **Accept:** round-trip put/get/delete on both backends; no public bucket; signed URL expires.
+- **Phase:** INTEGRATION · **Deps:** T-0.1
+
+### T-1.2 — Documents schema — ⏳ TODO
+- **Scope:** migration 0003: `document_versions`, `documents` with composite FKs, status enum, sha256, size check, tenant-aware indexes.
+- **Accept:** migration up/down; a document cannot reference another tenant's client (FK rejects).
+- **Phase:** INTEGRATION · **Deps:** T-0.3,T-0.4
+
+### T-1.3 — Upload endpoint — ⏳ TODO
+- **Scope:** multipart upload; extension allow-list + magic-byte MIME sniff; size cap; streaming SHA-256; malware-scan hook (interface + no-op impl); atomic create document+version+audit; idempotency.
+- **Accept:** spec §12.2 intake cases pass (valid, bad ext, MIME mismatch, empty, oversize); storage written only after DB commit or compensating delete on failure.
+- **Phase:** INTEGRATION · **Deps:** T-1.1,T-1.2,T-0.7,T-0.8
+
+### T-1.4 — Queue foundation — ⏳ TODO
+- **Scope:** Celery app, Redis broker, task base class with correlation propagation, retries 3 + exp backoff, time limits, acks_late, prefetch 1, DLQ table + failed-task handler, worker healthcheck.
+- **Accept:** a poisoned task lands in DLQ after 3 attempts, not lost; retries carry the same correlation id.
+- **Phase:** INTEGRATION · **Deps:** T-0.2
+
+### T-1.5 — Transactional outbox — ⏳ TODO
+- **Scope:** `outbox_events` table; writer inside domain transactions; relay task with `FOR UPDATE SKIP LOCKED`; idempotent consumer keyed by event id.
+- **Accept:** consumer processed twice → one effect; publisher crash → event still delivered after restart.
+- **Phase:** INTEGRATION · **Deps:** T-1.4
+
+### T-1.6 — Safe reprocess — ⏳ TODO
+- **Scope:** `POST /documents/{id}/reprocess`: authorizes, supersedes prior run, resets status via state machine, enqueues one job, no duplicate open exceptions.
+- **Accept:** 5 concurrent reprocess calls → one active job; failed→RECEIVED transition only for FAILED.
+- **Phase:** INTEGRATION · **Deps:** T-1.3,T-1.4
+
+### T-1.7 — Document inbox API — ⏳ TODO
+- **Scope:** list with filters (client, status, type, date, assignee), cursor pagination, detail bundle (document+versions+latest run), versions endpoint, authorized download.
+- **Accept:** filters/pagination contract tests; cross-tenant list returns empty; download requires permission and is short-lived.
+- **Phase:** CONTRACT · **Deps:** T-1.3
+
+### T-1.8 — Document inbox + upload UI — ⏳ TODO
+- **Scope:** inbox table, upload dialog, status chips, detail skeleton.
+- **Accept:** Playwright: upload PDF → row appears with RECEIVED; validation error rendered inline.
+- **Phase:** E2E · **Deps:** T-1.7,T-0.10
+
+### T-1.9 — Email intake (P1) — ⏳ TODO
+- **Scope:** inbound webhook (provider-agnostic payload) + optional IMAP poller; sender→client resolution; attachments normalized into the same intake path.
+- **Accept:** duplicate delivery → one document; unknown sender → `CLIENT_UNRESOLVED`, never guessed.
+- **Phase:** INTEGRATION · **Deps:** T-1.3
+
+---
+
+## M2 — AI processing (classification, extraction, evidence)
+
+### T-2.1 — Extraction contracts — ⏳ TODO
+- **Scope:** Pydantic models from §4.2 (Decimal money, `extra="forbid"`), `FieldEvidence`, per-field wrapper; generated JSON Schema committed under `contracts/extraction/`.
+- **Accept:** schema artifact equals model output in a test; unknown keys rejected; floats rejected.
+- **Phase:** UNIT · **Deps:** T-0.1
+
+### T-2.2 — Document state machine — ⏳ TODO
+- **Scope:** explicit transition table from §6.1, guard conditions (approval only by authorized reviewer, export only when APPROVED), service that writes state + audit atomically.
+- **Accept:** every legal edge allowed, every illegal edge rejected with stable error code; no direct status writes outside the service.
+- **Phase:** UNIT · **Deps:** T-0.7
+
+### T-2.3 — Provider protocols + stub adapter — ⏳ TODO
+- **Scope:** `DocumentExtractor`/`OCRProvider`; fixture-driven stub keyed by sha256; classify + extract tasks persisting `extractions` with evidence, confidence, provider/model/prompt/schema versions.
+- **Accept:** deterministic stub output; malformed provider JSON → extraction rejected, document FAILED, no partial rows.
+- **Phase:** INTEGRATION · **Deps:** T-2.1,T-2.2,T-1.5
+
+### T-2.4 — OCR adapter + page evidence — ⏳ TODO
+- **Scope:** tesseract-based local OCR for PDF/image; page count, language, per-page text/blocks; multi-page evidence mapping.
+- **Accept:** multi-page fixture preserves page numbers on every field; scanned image produces text.
+- **Phase:** INTEGRATION · **Deps:** T-2.3
+
+### T-2.5 — Real AI adapter + version registry — ⏳ TODO
+- **Scope:** chosen vendor adapter (vision), structured-output enforcement, timeout/circuit breaker, cost+latency capture, model/prompt registry rows.
+- **Accept:** contract test against a recorded cassette; provider timeout degrades to retry then explicit FAILED; no key in logs.
+- **Phase:** CONTRACT · **Deps:** T-2.3
+
+### T-2.6 — Evaluation harness (gold set) — ⏳ TODO
+- **Scope:** `evals/` dataset loader, per-field metrics (exact match, date, amount, GSTIN, line items, evidence coverage, false/missed exception). Separate command; never in the dev loop.
+- **Accept:** `uv run python -m evals.run --dataset gold-v1` produces per-field report; CI job is nightly/manual only.
+- **Phase:** EVAL · **Deps:** T-2.5
+
+### T-2.7 — Classification result handling — ⏳ TODO
+- **Scope:** supported-type allow-list, confidence threshold → REVIEW_REQUIRED, UNKNOWN never guessed, classification record persisted.
+- **Accept:** ambiguous doc → `UNSUPPORTED_DOCUMENT` exception + review, no fabricated type.
+- **Phase:** UNIT · **Deps:** T-2.2,T-2.3
+
+---
+
+## M3 — Deterministic validation, duplicates, exceptions
+
+### T-3.1 — Rules engine core — ⏳ TODO
+- **Scope:** rule protocol, registry by id+version, Decimal arithmetic, configurable tolerances, result serialization, `ruleset_version` frozen per run.
+- **Accept:** same input+version → byte-identical results; tolerance boundary tests; engine imports no LLM code.
+- **Phase:** UNIT · **Deps:** T-2.1
+
+### T-3.2 — Rules VAL-001…VAL-010 — ⏳ TODO
+- **Scope:** required fields, date validity, period plausibility, GSTIN format/checksum, supplier match, line totals, tax reconciliation, grand total, duplicate hook, supporting-doc hook.
+- **Accept:** spec §12.2 validation cases pass; mismatch → exception with evidence (expected/extracted/difference) and never a fraud claim.
+- **Phase:** UNIT · **Deps:** T-3.1
+
+### T-3.3 — Duplicate detection — ⏳ TODO
+- **Scope:** candidate scoring on sha256, supplier GSTIN, invoice number, date, amount, client; never auto-delete/reject; deterministic ordering.
+- **Accept:** exact hash + invoice match flagged; credit note / revised invoice stays reviewable; no deletion path exists.
+- **Phase:** UNIT · **Deps:** T-3.2
+
+### T-3.4 — Exception lifecycle — ⏳ TODO
+- **Scope:** migration for `exceptions`; creation idempotent per (document, code, extraction version); state machine §6.3; resolution requires note; critical cannot be silently dismissed.
+- **Accept:** retry of same validation creates no duplicate OPEN exception; dismiss without note → 422; reopen emits audit.
+- **Phase:** INTEGRATION · **Deps:** T-3.3,T-0.7
+
+### T-3.5 — Exception + task API — ⏳ TODO
+- **Scope:** list/detail/patch/resolve/reassign; task create/patch with §6.4 state machine; due dates; permission checks.
+- **Accept:** assignment restricted to tenant members; bookkeeper can resolve only assigned; cancelled task requires reason.
+- **Phase:** CONTRACT · **Deps:** T-3.4,T-0.6
+
+### T-3.6 — Exceptions UI — ⏳ TODO
+- **Scope:** list with severity/age/owner filters, detail drawer, resolve/reassign actions.
+- **Accept:** Playwright: resolve an exception with a note → status updates and audit entry visible.
+- **Phase:** E2E · **Deps:** T-3.5,T-1.8
+
+---
+
+## M4 — Human operations (review, correction, approval, export)
+
+### T-4.1 — Review bundle API — ⏳ TODO
+- **Scope:** single endpoint returning document, version, extraction + per-field evidence, validation run, open exceptions, prior corrections, client/period.
+- **Accept:** reviewer sees evidence for each field; bookkeeper role gets read scoped to assignment.
+- **Phase:** CONTRACT · **Deps:** T-3.5,T-2.3
+
+### T-4.2 — Correction flow — ⏳ TODO
+- **Scope:** correct fields → new `document_versions`/correction record (immutable history), re-run extraction validation on corrected data, audit before/after, invalidate stale approvals.
+- **Accept:** corrections are additive; original extraction retained; approved doc returns to REVIEW_REQUIRED on correction.
+- **Phase:** INTEGRATION · **Deps:** T-4.1,T-3.4
+
+### T-4.3 — Approval — ⏳ TODO
+- **Scope:** `POST /documents/{id}/approvals` with APPROVE/REJECT/RETURN; permission + optimistic concurrency (version/etag); immutable approval + approved snapshot; audit.
+- **Accept:** bookkeeper 403; stale version 409; already-approved silent change rejected; every decision audited.
+- **Phase:** INTEGRATION · **Deps:** T-4.2,T-0.6
+
+### T-4.4 — Export — ⏳ TODO **← vertical slice gate**
+- **Scope:** approval-gated export job; immutable snapshot + hash; CSV and JSON; idempotency key; status PENDING→SUCCEEDED/FAILED; only mark EXPORTED after success.
+- **Accept:** unapproved export 403; duplicate request → one export; storage failure leaves APPROVED + explicit error.
+- **Phase:** INTEGRATION · **Deps:** T-4.3,T-1.1
+
+### T-4.5 — Review workspace UI — ⏳ TODO **← vertical slice gate**
+- **Scope:** split view (§11.1): viewer left; fields/confidence/evidence/validation right; approve/return/reject; correction editor; keyboard shortcuts.
+- **Accept:** Playwright full vertical slice e2e (spec §12.5) green.
+- **Phase:** E2E · **Deps:** T-4.4
+
+### T-4.6 — Checklists (FR-013) — ⏳ TODO
+- **Scope:** template + template item + client checklist + item status + evidence links; per-client/per-period instantiation; readiness computation.
+- **Accept:** missing mandatory item reported; waived requires reason + permission; readiness matches item states.
+- **Phase:** INTEGRATION · **Deps:** T-4.5
+
+### T-4.7 — Follow-ups (P1) — ⏳ TODO
+- **Scope:** draft → approve → send → delivery → response → close; channel adapter (email stub); AI may draft text only, never amounts/dates; duplicate response cannot close twice.
+- **Accept:** unapproved follow-up cannot send; duplicate webhook no-op; close requires linkage to received document.
+- **Phase:** INTEGRATION · **Deps:** T-4.6
+
+### T-4.8 — Checklist + follow-up UI — ⏳ TODO
+- **Scope:** period checklist screen, missing-item badges, follow-up history.
+- **Accept:** Playwright: mark item received → readiness updates.
+- **Phase:** E2E · **Deps:** T-4.7
+
+---
+
+## M5 — Reporting, dashboard, audit search
+
+### T-5.1 — Dashboard summary API — ⏳ TODO
+- **Scope:** counts/aging for received, awaiting review, open exceptions, overdue tasks, client readiness, processing time; tenant-scoped aggregates with indexes.
+- **Accept:** numbers reconcile against fixture data; queries use indexes (EXPLAIN check).
+- **Phase:** INTEGRATION · **Deps:** T-4.5
+
+### T-5.2 — Metric snapshots + ROI — ⏳ TODO
+- **Scope:** `metric_snapshots`; baseline vs actual per §14 (processing time, exception rate, rework, throughput, SLA, cost/doc); ROI formulas as pure functions.
+- **Accept:** formula tests with worked examples; nil volume handled; hours ≠ cash savings enforced in output shape.
+- **Phase:** UNIT · **Deps:** T-5.1
+
+### T-5.3 — Audit search API — ⏳ TODO
+- **Scope:** filter by actor/action/resource/date, cursor pagination, permission-gated (limited roles).
+- **Accept:** bookkeeper 403; reverse-chronological stable ordering.
+- **Phase:** CONTRACT · **Deps:** T-0.7
+
+### T-5.4 — Dashboard + reporting UI — ⏳ TODO
+- **Scope:** overview KPIs, client readiness, processing performance, ROI report, audit log page.
+- **Accept:** Playwright smoke per page; loading/empty/error states.
+- **Phase:** E2E · **Deps:** T-5.2,T-5.3
+
+---
+
+## M6 — Pilot readiness
+
+### T-6.1 — Security test suite — ⏳ TODO
+- **Scope:** all 12 cases from §12.4 as automated tests (RLS, IDOR, privilege escalation, expired session, direct storage URL, SQLi, prompt injection, audit tamper, log leakage, cross-tenant search).
+- **Accept:** 12/12 green in CI; zero cross-tenant successes.
+- **Phase:** INTEGRATION · **Deps:** T-4.5
+
+### T-6.2 — Chaos / failure-path suite — ⏳ TODO
+- **Scope:** spec §12.3 cases: storage-up/DB-down, worker kill mid-extraction, duplicate queue delivery, OCR timeout, invalid JSON, rollback, export outage, duplicate email response.
+- **Accept:** each case asserts the documented invariant, no orphaned records.
+- **Phase:** INTEGRATION · **Deps:** T-4.4
+
+### T-6.3 — Observability + ops — ⏳ TODO
+- **Scope:** OTel traces across API→worker→provider, DLQ depth metric, queue lag, latency/cost per document, error tracking hook, structured log retention, kill switch for automated processing.
+- **Accept:** one trace spans API→worker→provider; kill switch stops new processing without data loss.
+- **Phase:** INTEGRATION · **Deps:** T-5.1
+
+### T-6.4 — CI/CD + deploy templates — ⏳ TODO
+- **Scope:** GitHub Actions (lint/type/unit/integration/security/e2e), branch protection doc, Dockerfiles, staging compose/env templates, migration rollback job, nightly eval workflow.
+- **Accept:** all jobs green on PR; a deliberately failing gate blocks merge.
+- **Phase:** INTEGRATION · **Deps:** T-6.1,T-6.2
+
+### T-6.5 — Backup/restore + runbook — ⏳ TODO
+- **Scope:** `pg_dump` schedule, restore drill, object-storage lifecycle, migration rollback procedure, incident/DLQ runbook.
+- **Accept:** restore into a clean DB verified by row-count + checksum; runbook executed once.
+- **Phase:** INTEGRATION · **Deps:** T-6.4
+
+### T-6.6 — Docs pack + ADRs — ⏳ TODO
+- **Scope:** §19 artifacts: PRD, ARCHITECTURE, DATA_MODEL, ERD, API_SPEC (OpenAPI export), STATE_MACHINES, SOP, VALIDATION_RULES, RBAC_MATRIX, SECURITY, AI_EVALUATION, TEST_PLAN, RUNBOOK, DEPLOYMENT, PILOT_PLAN, ROI_MODEL, CHANGELOG, DECISIONS (ADR-001…010).
+- **Accept:** each doc has an owner-facing purpose and matches implemented behavior (spot-checked).
+- **Phase:** UNIT · **Deps:** T-6.5
+
+---
+
+## Sequencing gates
+
+1. **Gate A (M0):** tenant isolation + RBAC proven by tests. Nothing proceeds until RLS is green.
+2. **Gate B (M1):** upload → storage → queue → audit works with idempotent retry.
+3. **Gate C (M3):** validation + exceptions deterministic on fixtures.
+4. **Gate V (T-4.4/T-4.5):** spec §21 vertical slice demoable end to end.
+5. **Gate D (M6):** security + chaos suites green, then pilot deployment.
+
+## Explicitly deferred (do not build)
+
+Per spec §18: multi-agent orchestration, autonomous bookkeeping, GST
+filing, payment processing, bank reconciliation, general workflow
+builder, WhatsApp, custom OCR model, accounting-system sync (CSV/JSON
+only until a pilot customer picks one).
+
+## Known risks / gotchas
+
+- **RLS + connection pooling:** `SET LOCAL app.tenant_id` must be per transaction, and every session must set it or RLS returns zero rows. Test the missing-context path.
+- **Celery + async SQLAlchemy:** API and worker will use different session types over shared models. Keep one model layer; never share sessions across the boundary.
+- **Money handling:** any float in the extraction/correction path is a correctness bug; enforce at the schema boundary.
+- **Duplicate detection false positives:** credit notes and revised invoices legitimately reuse numbers — never auto-resolve.
+- **AI nondeterminism in tests:** all unit/integration tests use the stub adapter; real provider only via cassette/EVAL phase.
+- **Prompt injection:** document text is untrusted; no tool execution, no URL fetching from extracted content.
+- **Pydantic/VAL rules versioning:** once a validation run is stored, its ruleset version must never change meaning.
+- **Scope creep:** no UI polish before the vertical slice is green.
+
+## Open decisions
+
+None blocking. Resolved 2026-12-10:
+
+1. ~~AI provider~~ → stub + Tesseract only until Gate V.
+2. ~~Auth~~ → self-hosted JWT + argon2id.
+3. ~~UI timing~~ → alongside each milestone.
+
+Re-opened only if the vertical slice review demands a real provider or
+managed identity.

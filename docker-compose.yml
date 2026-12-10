@@ -1,0 +1,67 @@
+name: ledgerops
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ledgerops-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ledgerops_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ledgerops_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-ledgerops}
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - ledgerops_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: ledgerops-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6381:6379"
+    volumes:
+      - ledgerops_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # RustFS runs as UID 10001. Give the named volume that ownership once.
+  objectstore-perms:
+    image: alpine:latest
+    container_name: ledgerops-objectstore-perms
+    user: root
+    volumes:
+      - ledgerops_objectdata:/data
+    command: ["chown", "-R", "10001:10001", "/data"]
+
+  objectstore:
+    image: rustfs/rustfs:latest
+    container_name: ledgerops-objectstore
+    depends_on:
+      objectstore-perms:
+        condition: service_completed_successfully
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-ledgerops}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-ledgerops_local_dev}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_OBS_LOGGER_LEVEL: error
+    command: ["/data"]
+    ports:
+      - "127.0.0.1:9002:9000"
+      - "127.0.0.1:9003:9001"
+    volumes:
+      - ledgerops_objectdata:/data
+
+volumes:
+  ledgerops_pgdata:
+  ledgerops_redisdata:
+  ledgerops_objectdata:
