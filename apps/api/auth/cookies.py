@@ -20,14 +20,12 @@ def _secure(settings: Settings) -> bool:
     return settings.cookie_secure
 
 
-def set_auth_cookies(
+def set_access_cookie(
     response: Response,
     settings: Settings,
     *,
     access_token: str,
     access_expires_at: datetime,
-    refresh_token: str,
-    refresh_expires_at: datetime,
 ) -> None:
     response.set_cookie(
         ACCESS_COOKIE,
@@ -38,6 +36,23 @@ def set_auth_cookies(
         samesite="lax",
         expires=access_expires_at,
         domain=settings.cookie_domain,
+    )
+
+
+def set_auth_cookies(
+    response: Response,
+    settings: Settings,
+    *,
+    access_token: str,
+    access_expires_at: datetime,
+    refresh_token: str,
+    refresh_expires_at: datetime,
+) -> None:
+    set_access_cookie(
+        response,
+        settings,
+        access_token=access_token,
+        access_expires_at=access_expires_at,
     )
     response.set_cookie(
         REFRESH_COOKIE,

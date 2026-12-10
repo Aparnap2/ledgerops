@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import ForeignKey, Text, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.infrastructure.database.base import (
@@ -37,7 +37,19 @@ class User(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
 
 class Membership(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "memberships"
-    __table_args__ = (UniqueConstraint("tenant_id", "user_id"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "user_id"),
+        CheckConstraint(
+            "role IN ('OWNER', 'ADMIN', 'OPERATIONS_MANAGER', 'SENIOR_ACCOUNTANT', "
+            "'BOOKKEEPER', 'CLIENT_COORDINATOR', 'CLIENT_USER', 'AUDITOR')",
+            name="ck_memberships_role",
+        ),
+        CheckConstraint(
+            "status IN ('ACTIVE', 'INVITED', 'SUSPENDED', 'REVOKED')",
+            name="ck_memberships_status",
+        ),
+        Index("ix_memberships_user_tenant", "user_id", "tenant_id"),
+    )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True

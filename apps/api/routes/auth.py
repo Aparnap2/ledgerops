@@ -10,9 +10,16 @@ from sqlalchemy import text
 from apps.api.auth.cookies import (
     REFRESH_COOKIE,
     clear_auth_cookies,
+    set_access_cookie,
     set_auth_cookies,
 )
-from apps.api.auth.dependencies import CurrentPrincipal, DbSession, SettingsDep
+from apps.api.auth.dependencies import CurrentPrincipal, CurrentTenant, DbSession, SettingsDep
+from backend.application.policies import (
+    TenantRole,
+    allowed_permissions,
+    coerce_role,
+)
+from backend.application.security.tokens import create_access_token
 from backend.application.services import auth as auth_service
 from backend.infrastructure.database.session import set_user_context
 from backend.infrastructure.errors import AppError
@@ -115,3 +122,99 @@ async def logout(
 @router.get("/me", response_model=UserOut)
 async def me(session: DbSession, principal: CurrentPrincipal) -> UserOut:
     return await _load_user(session, principal.user_id)
+
+
+class TenantSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+    role: TenantRole
+
+
+class TenantSelection(BaseModel):
+    tenant: TenantSummary
+    role: TenantRole
+    permissions: list[str]
+
+
+class TenantSelectRequest(BaseModel):
+    tenant_id: uuid.UUID
+
+
+async def _memberships(session: DbSession, user_id: uuid.UUID) -> list[TenantSummary]:
+    await set_user_context(session, user_id)
+    rows = await session.execute(
+        text(
+            "SELECT t.id, t.name, t.slug, m.role "
+            "FROM memberships m JOIN tenants t ON t.id = m.tenant_id "
+            "WHERE m.user_id = :user_id AND m.status = 'ACTIVE' AND t.status = 'ACTIVE' "
+            "ORDER BY t.name"
+        ),
+        {"user_id": str(user_id)},
+    )
+    return [
+        TenantSummary(id=row.id, name=row.name, slug=row.slug, role=TenantRole(row.role))
+        for row in rows
+        if coerce_role(row.role) is not None
+    ]
+
+
+@router.get("/tenants", response_model=list[TenantSummary])
+async def list_tenants(session: DbSession, principal: CurrentPrincipal) -> list[TenantSummary]:
+    """Firms the caller may enter. Read from memberships, never from the token."""
+    return await _memberships(session, principal.user_id)
+
+
+@router.post("/tenant", response_model=TenantSelection)
+async def select_tenant(
+    payload: TenantSelectRequest,
+    response: Response,
+    session: DbSession,
+    principal: CurrentPrincipal,
+    settings: SettingsDep,
+) -> TenantSelection:
+    """Switch firm. Membership and role are re-resolved before re-issuing access."""
+    available = {tenant.id: tenant for tenant in await _memberships(session, principal.user_id)}
+    selected = available.get(payload.tenant_id)
+    if selected is None:
+        # Same response whether the firm does not exist or the caller is not a
+        # member: membership is not disclosed.
+        raise AppError("TENANT_FORBIDDEN", "You do not have access to that firm.", status_code=403)
+
+    access_token, access_expires_at = create_access_token(
+        settings,
+        user_id=principal.user_id,
+        session_id=principal.session_id,
+        tenant_id=selected.id,
+        role=selected.role,
+    )
+    set_access_cookie(
+        response, settings, access_token=access_token, access_expires_at=access_expires_at
+    )
+
+    return TenantSelection(
+        tenant=selected,
+        role=selected.role,
+        permissions=sorted(permission.value for permission in allowed_permissions(selected.role)),
+    )
+
+
+@router.get("/tenant", response_model=TenantSelection)
+async def current_tenant(session: DbSession, context: CurrentTenant) -> TenantSelection:
+    """The firm in context, re-verified from the database on every call."""
+    tenants = await _memberships(session, context.user_id)
+    tenant = next((t for t in tenants if t.id == context.tenant_id), None)
+    if tenant is None:
+        raise AppError(
+            "MEMBERSHIP_INACTIVE", "You no longer have access to this firm.", status_code=403
+        )
+    return TenantSelection(
+        tenant=tenant,
+        role=context.role,
+        permissions=sorted(
+            permission.value
+            for permission in allowed_permissions(
+                context.role, manager_can_approve=context.manager_can_approve
+            )
+        ),
+    )

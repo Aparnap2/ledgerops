@@ -1,22 +1,26 @@
 """Shared pytest fixtures for LedgerOps."""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
 from psycopg import connect, sql
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Engine, make_url
 
+from apps.api.main import create_app
 from backend.application.security.passwords import hash_password
 from backend.infrastructure.config import get_settings
+from backend.infrastructure.database.engine import configure_engine, dispose_engine
 from tests.support import (
     TEST_DB,
     admin_url,
     alembic_config,
+    app_async_url,
     create_database,
     drop_database,
 )
@@ -184,7 +188,28 @@ def seeded_user(migrated_database: Config, test_database_url: URL) -> Iterator[d
     engine.dispose()
 
 
+@pytest.fixture()
+async def api_client(test_database_url: URL) -> AsyncIterator[AsyncClient]:
+    """API wired to the test database through the least-privilege role."""
+    settings = get_settings().model_copy(
+        update={
+            "database_url": app_async_url(test_database_url).render_as_string(hide_password=False)
+        }
+    )
+    configure_engine(settings.database_url)
+    app = create_app(settings)
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://api.local"
+        ) as client:
+            yield client
+    finally:
+        await dispose_engine()
+
+
 __all__ = [
+    "api_client",
     "db_connection",
     "migrated_database",
     "seeded_tenants",

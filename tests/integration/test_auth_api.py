@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -11,7 +12,7 @@ from tests.support import app_async_url
 
 from apps.api.main import create_app
 from backend.application.security.tokens import digest_refresh_token
-from backend.infrastructure.config import Settings, get_settings
+from backend.infrastructure.config import get_settings
 from backend.infrastructure.database.engine import configure_engine, dispose_engine
 
 pytestmark = pytest.mark.integration
@@ -27,27 +28,29 @@ def cookie_value(response: object, name: str) -> str:
     return header.split(";", 1)[0].split("=", 1)[1]
 
 
-async def _client(settings: Settings) -> AsyncIterator[AsyncClient]:
-    app = create_app(settings)
-    app.dependency_overrides[get_settings] = lambda: settings
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://api.local") as client:
-        yield client
-
-
-@pytest.fixture()
-async def api(test_database_url: URL, seeded_user: dict[str, str]) -> AsyncIterator[AsyncClient]:
-    base = get_settings()
-    settings = base.model_copy(
+@asynccontextmanager
+async def _client_with(test_database_url: URL, **overrides: object) -> AsyncIterator[AsyncClient]:
+    settings = get_settings().model_copy(
         update={
-            "database_url": app_async_url(test_database_url).render_as_string(hide_password=False)
+            "database_url": app_async_url(test_database_url).render_as_string(hide_password=False),
+            **overrides,
         }
     )
     configure_engine(settings.database_url)
+    app = create_app(settings)
+    app.dependency_overrides[get_settings] = lambda: settings
     try:
-        async for client in _client(settings):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://api.local"
+        ) as client:
             yield client
     finally:
         await dispose_engine()
+
+
+@pytest.fixture()
+async def api(api_client: AsyncClient) -> AsyncClient:
+    return api_client
 
 
 async def _login(api: AsyncClient, seeded_user: dict[str, str]) -> object:
@@ -185,36 +188,24 @@ async def test_immediate_reuse_within_grace_does_not_kill_the_session(
 async def test_reuse_outside_grace_revokes_the_whole_session(
     test_database_url: URL, seeded_user: dict[str, str]
 ) -> None:
-    base = get_settings()
-    settings = base.model_copy(
-        update={
-            "database_url": app_async_url(test_database_url).render_as_string(hide_password=False),
-            "refresh_token_grace_seconds": 0,
-        }
-    )
-    configure_engine(settings.database_url)
-    try:
-        async for client in _client(settings):
-            api = client
-            login_response = await _login(api, seeded_user)
-            first_refresh = cookie_value(login_response, "lo_refresh")
+    async with _client_with(test_database_url, refresh_token_grace_seconds=0) as api:
+        login_response = await _login(api, seeded_user)
+        first_refresh = cookie_value(login_response, "lo_refresh")
 
-            rotated = await api.post("/api/auth/refresh")
-            second_refresh = cookie_value(rotated, "lo_refresh")
+        rotated = await api.post("/api/auth/refresh")
+        second_refresh = cookie_value(rotated, "lo_refresh")
 
-            await asyncio.sleep(1.1)  # past a zero-second grace window
-            api.cookies.set("lo_refresh", first_refresh, path="/api/auth", domain="api.local")
-            replay = await api.post("/api/auth/refresh")
+        await asyncio.sleep(1.1)  # past a zero-second grace window
+        api.cookies.set("lo_refresh", first_refresh, path="/api/auth", domain="api.local")
+        replay = await api.post("/api/auth/refresh")
 
-            assert replay.status_code == 401
-            assert replay.json()["error"]["code"] == "REFRESH_TOKEN_REUSED"
+        assert replay.status_code == 401
+        assert replay.json()["error"]["code"] == "REFRESH_TOKEN_REUSED"
 
-            api.cookies.set("lo_refresh", second_refresh, path="/api/auth", domain="api.local")
-            after = await api.post("/api/auth/refresh")
-            assert after.status_code == 401
-            assert after.json()["error"]["code"] == "SESSION_REVOKED"
-    finally:
-        await dispose_engine()
+        api.cookies.set("lo_refresh", second_refresh, path="/api/auth", domain="api.local")
+        after = await api.post("/api/auth/refresh")
+        assert after.status_code == 401
+        assert after.json()["error"]["code"] == "SESSION_REVOKED"
 
 
 async def test_logout_revokes_the_session_and_clears_cookies(
