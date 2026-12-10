@@ -383,12 +383,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M1 — Document infrastructure (intake, storage, queue, outbox)
 
-### T-1.1 — Storage abstraction — ⏳ TODO ← NEXT
+### T-1.1 — Storage abstraction — ✅ DONE
 - **Scope:** `StorageBackend` protocol; local FS + S3/RustFS impls; content-addressed keys; streaming upload; presigned GET (60 s); path-traversal + key-leak guards.
 - **Accept:** round-trip put/get/delete on both backends; no public bucket; signed URL expires.
 - **Phase:** INTEGRATION · **Deps:** T-0.1
 
-### T-1.2 — Documents schema — ⏳ TODO
+### T-1.2 — Documents schema — ⏳ TODO ← NEXT
 - **Scope:** migration 0003: `document_versions`, `documents` with composite FKs, status enum, sha256, size check, tenant-aware indexes.
 - **Accept:** migration up/down; a document cannot reference another tenant's client (FK rejects).
 - **Phase:** INTEGRATION · **Deps:** T-0.3,T-0.4

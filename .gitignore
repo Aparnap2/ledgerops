@@ -22,7 +22,7 @@ out/
 
 # Runtime data
 .data/
-storage/
+/storage/
 *.log
 
 # OS / editor

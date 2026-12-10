@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     s3_secret_access_key: SecretStr = SecretStr("ledgerops_local_dev")
     s3_bucket: str = "ledgerops-documents"
     s3_region: str = "us-east-1"
+    storage_backend: str = "local"  # local | s3
+    local_storage_root: str = ".data/storage"
 
     service_name: str = "ledgerops-api"
     service_version: str = "0.1.0"
