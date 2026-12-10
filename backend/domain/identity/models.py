@@ -31,6 +31,7 @@ class User(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     email: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     auth_subject: Mapped[str | None] = mapped_column(Text, unique=True)
+    password_hash: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
 
 
@@ -46,6 +47,7 @@ class Membership(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     )
     role: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'ACTIVE'"))
+    manager_can_approve: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
 
     tenant: Mapped[Tenant] = relationship(lazy="raise")
     user: Mapped[User] = relationship(lazy="raise")

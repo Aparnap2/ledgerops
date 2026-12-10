@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     database_url: str = (
-        "postgresql+asyncpg://ledgerops_owner:ledgerops_local_dev@localhost:5434/ledgerops"
+        "postgresql+asyncpg://ledgerops_app:ledgerops_app_local_dev@localhost:5434/ledgerops"
     )
     database_url_sync: str = (
         "postgresql+psycopg://ledgerops_owner:ledgerops_local_dev@localhost:5434/ledgerops"
@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     s3_secret_access_key: SecretStr = SecretStr("ledgerops_local_dev")
     s3_bucket: str = "ledgerops-documents"
     s3_region: str = "us-east-1"
+
+    web_origin: str = "http://localhost:3000"
+    cookie_secure: bool = False
+    cookie_domain: str | None = None
+    refresh_token_grace_seconds: int = 10
 
     jwt_secret: SecretStr = SecretStr("local-dev-only-not-a-real-secret")
     jwt_issuer: str = "ledgerops"

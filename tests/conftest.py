@@ -11,6 +11,7 @@ from psycopg import connect, sql
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Engine, make_url
 
+from backend.application.security.passwords import hash_password
 from backend.infrastructure.config import get_settings
 from tests.support import (
     TEST_DB,
@@ -134,4 +135,59 @@ def seeded_tenants(migrated_database: Config, test_database_url: URL) -> Iterato
     engine.dispose()
 
 
-__all__ = ["db_connection", "migrated_database", "seeded_tenants", "test_database_url"]
+@pytest.fixture()
+def seeded_user(migrated_database: Config, test_database_url: URL) -> Iterator[dict[str, str]]:
+    """One firm, one active owner with a known password, one client."""
+    password = "correct horse battery staple"
+    ids = {
+        "tenant": str(uuid.uuid4()),
+        "user": str(uuid.uuid4()),
+        "client": str(uuid.uuid4()),
+        "email": f"owner-{uuid.uuid4().hex[:8]}@example.com",
+        "password": password,
+    }
+    engine = create_engine(test_database_url)
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO tenants (id, name, slug) VALUES (:id, :name, :slug)"),
+            {"id": ids["tenant"], "name": "Firm", "slug": f"firm-{ids['tenant'][:8]}"},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, full_name, password_hash) "
+                "VALUES (:id, :email, :name, :hash)"
+            ),
+            {
+                "id": ids["user"],
+                "email": ids["email"],
+                "name": "Owner",
+                "hash": hash_password(password),
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO memberships (tenant_id, user_id, role) "
+                "VALUES (:tenant, :user, 'OWNER')"
+            ),
+            {"tenant": ids["tenant"], "user": ids["user"]},
+        )
+        conn.execute(
+            text("INSERT INTO clients (id, tenant_id, legal_name) VALUES (:id, :t, :name)"),
+            {"id": ids["client"], "t": ids["tenant"], "name": "Acme"},
+        )
+    yield ids
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM clients WHERE id = :id"), {"id": ids["client"]})
+        conn.execute(text("DELETE FROM memberships WHERE tenant_id = :t"), {"t": ids["tenant"]})
+        conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": ids["user"]})
+        conn.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": ids["tenant"]})
+    engine.dispose()
+
+
+__all__ = [
+    "db_connection",
+    "migrated_database",
+    "seeded_tenants",
+    "seeded_user",
+    "test_database_url",
+]

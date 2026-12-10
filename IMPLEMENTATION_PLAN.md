@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 48
-- Completed: 0
-- Remaining: 48
+- Completed: 4
+- Remaining: 44
 - Current milestone: M0 — Foundation
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 48 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -40,11 +40,12 @@ provider, no mandatory paid infrastructure.
 
 ### Live todo
 
-- [ ] T-0.1 Repo scaffold + quality gates ← IN PROGRESS
-- [ ] T-0.2 Config, logging, error envelope, request IDs
-- [ ] T-0.3 DB core + M0 migration
-- [ ] T-0.4 RLS + app role
-- [ ] T-0.5 Auth core
+- [x] T-0.1 Repo scaffold + quality gates — `5291e6e`
+- [x] T-0.2 Config, logging, error envelope, request IDs — `71edb50`
+- [x] T-0.3 DB core + M0 migration — `5e65a8d`
+- [x] T-0.4 RLS + app role — `db1dcbe`
+- [ ] Gate A security checklist (see above)
+- [ ] T-0.5 Auth core ← IN PROGRESS
 - [ ] T-0.6 RBAC policy module
 - [ ] T-0.7 Audit event writer
 - [ ] T-0.8 Idempotency middleware
@@ -211,6 +212,38 @@ one pipeline. 6F is prepared progressively from M0 and finalized last.
 
 Any task not on this path may slip without moving a gate.
 
+
+### Gate A security review checklist (blocking, added 2026-12-10)
+
+**Bootstrap privilege**
+- [ ] `ledgerops_app` has **no** INSERT on `tenants` or `users`; the broad
+      `WITH CHECK (true)` policies are removed.
+- [ ] Firm onboarding runs only through the owner-role provisioner CLI, never a public endpoint.
+- [ ] Invites use one narrow `SECURITY DEFINER` function, not broad INSERT rights.
+- [ ] Tenant + initial OWNER membership are created in a single transaction.
+- [ ] No public registration endpoint exists.
+- [ ] The provisioner path is audited and refuses to run twice for the same slug.
+
+**Application role**
+- [ ] `ledgerops_app` cannot bypass RLS, alter policies, change ownership, read
+      `alembic_version`, or disable audit triggers.
+- [ ] Grants cover only runtime operations (verified by a privilege test).
+- [ ] Pooled connections cannot leak `app.tenant_id` / `app.user_id` between requests.
+- [ ] Tenant switching re-resolves membership and permissions; revoked membership fails closed.
+
+**Auth**
+- [ ] Refresh tokens are stored as hashes only; plaintext never touches the DB.
+- [ ] Rotation, reuse detection, revocation and logout are tested.
+- [ ] Concurrent refresh: exactly one succeeds; the loser does not revoke a healthy session.
+- [ ] Access tokens are short-lived; no token value is exposed to browser JavaScript.
+
+**Audit**
+- [ ] Actor, tenant, request id and correlation id are recorded.
+- [ ] Audit writes commit or roll back with the business mutation.
+
+**Idempotency**
+- [ ] Keys are scoped by (tenant, key); concurrent duplicates are safe.
+
 ### Integration checkpoints (before each gate)
 
 | Checkpoint | Runs | Must prove |
@@ -271,52 +304,62 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M0 — Foundation (multi-tenant skeleton, auth, RBAC, clients)
 
-### T-0.1 — Repo scaffold + quality gates — ⏳ TODO
+### T-0.1 — Repo scaffold + quality gates — ✅ DONE (`5291e6e`)
 - **Scope:** dir tree per §5.2; root `pyproject.toml` (uv), `pnpm-workspace.yaml`; `.env.example`; `docker-compose.yml` (postgres:17, redis:7, minio); Makefile/scripts for gates; `.gitignore`; `git init`; pre-commit (ruff/format/biome) + pre-push (full gates) hooks.
 - **Accept:** `uv sync` and `pnpm install` succeed from clean clone; `make gates` passes on the empty skeleton; containers start healthy.
 - **Phase:** UNIT · **Deps:** none
+- **Result:** `make gates` green; postgres/redis/rustfs healthy on 5434/6381/9002; S3 roundtrip proven.
 
-### T-0.2 — Config, logging, error envelope, request IDs — ⏳ TODO
+### T-0.2 — Config, logging, error envelope, request IDs — ✅ DONE (`71edb50`)
 - **Scope:** pydantic-settings config; structlog JSON logging with secret redaction; global exception handlers returning `{"error": {code,message,request_id,details}}`; request-id + correlation-id middleware; `/health` `/ready`.
 - **Accept:** unit tests for envelope shape, correlation propagation, redaction; no secrets in logs.
 - **Phase:** UNIT · **Deps:** T-0.1
+- **Result:** 12 unit tests; `/ready` proves DB+Redis; secrets redacted.
 
-### T-0.3 — DB core + M0 migration — ⏳ TODO
+### T-0.3 — DB core + M0 migration — ✅ DONE (`5e65a8d`)
 - **Scope:** async engine/session; declarative base with UUID PK, timestamptz mixins; Alembic init; migration 0001 for `tenants`, `users`, `memberships`, `clients`, `accounting_periods` incl. composite tenant-aware FKs and indexes.
 - **Accept:** migration applies + downgrades cleanly on PG17; model↔schema parity test; UTC-only timestamps.
 - **Phase:** INTEGRATION · **Deps:** T-0.1
+- **Result:** `alembic check` drift-free; upgrade/downgrade roundtrip on an isolated DB.
 
-### T-0.4 — RLS + app role — ⏳ TODO
+### T-0.4 — RLS + app role — ✅ DONE (`db1dcbe`)
 - **Scope:** migration 0002 creating `ledgerops_app` (NOLOGIN, no BYPASSRLS), grants, `ENABLE ROW LEVEL SECURITY` + policies reading `current_setting('app.tenant_id')`; session helper that sets it per transaction; CI bootstrap creates role passwords.
 - **Accept:** connecting as the real app role, tenant A sees zero rows of tenant B for every M0 table; missing tenant context sees zero rows (fail closed).
 - **Phase:** INTEGRATION · **Deps:** T-0.3
+- **Result:** 7 security tests; no context = no rows; cross-tenant write rejected; app role cannot read `alembic_version`.
 
 ### T-0.5 — Auth core — ⏳ TODO
+- **Added:** hash refresh tokens at rest; rotation, reuse detection, revocation, logout; concurrent-refresh test; 15-minute access tokens; httpOnly cookies only (no token in any response body).
 - **Scope:** argon2id hashing; JWT mint/verify with `iss`/`aud`; login, refresh (rotation + reuse detection), logout; `current_user` dependency; `tenant_context` dependency resolving active membership.
 - **Accept:** unit tests for expiry, bad signature, refresh reuse; tenant id is never accepted from request payload.
 - **Phase:** UNIT · **Deps:** T-0.3
 
 ### T-0.6 — RBAC policy module — ⏳ TODO
+- **Added:** tenant switching re-resolves membership + role server-side; revoked membership fails closed; permissions never trusted from the token.
 - **Scope:** permission enum + role→permission matrix from §13.1; `require_permission` dependency; deny-by-default; configurable manager-approval flag per tenant.
 - **Accept:** exhaustive matrix test — every role × action asserted; bookkeeper cannot approve/export; client user limited to own client.
 - **Phase:** UNIT · **Deps:** T-0.5
 
 ### T-0.7 — Audit event writer — ⏳ TODO
+- **Added:** record tenant_id, actor, action, request_id and correlation_id; append-only trigger blocks UPDATE/DELETE for the app role.
 - **Scope:** `audit_events` migration (append-only), writer service accepting actor/action/before/after/correlation, DB trigger blocking UPDATE/DELETE for app role.
 - **Accept:** audit row written inside the same transaction as the state change (rollback removes both); app role cannot mutate audit rows.
 - **Phase:** INTEGRATION · **Deps:** T-0.3
 
 ### T-0.8 — Idempotency middleware — ⏳ TODO
+- **Added:** keys scoped by (tenant, key) with unique constraint; concurrent duplicate requests serialized and tested.
 - **Scope:** `idempotency_records` table + dependency for mutating endpoints: request hash, response replay, 409 on key reuse with different body.
 - **Accept:** duplicate POST returns the original response and creates one row; changed body with same key → 409.
 - **Phase:** INTEGRATION · **Deps:** T-0.3
 
 ### T-0.9 — Tenants, memberships, clients API — ⏳ TODO
+- **Added:** every endpoint tested against the real `ledgerops_app` role; invites via narrow SECURITY DEFINER; owner-role provisioner CLI for firms; atomic tenant + OWNER membership.
 - **Scope:** schemas + routes for clients CRUD, periods, user invite/list, membership role change; pagination envelope; audit on each mutation.
 - **Accept:** contract tests for all endpoints; cross-tenant reads 404 (not 403 leak); invite duplicate email handled.
 - **Phase:** CONTRACT · **Deps:** T-0.4,T-0.6,T-0.7,T-0.8
 
 ### T-0.10 — Web shell + auth + clients UI — ⏳ TODO
+- **Added:** access/refresh tokens live only in httpOnly cookies; no localStorage/sessionStorage; CORS locked to the web origin with credentials.
 - **Scope:** Next app, layout/nav per §11.2, login page, typed API client, auth guard, clients list/create/detail.
 - **Accept:** Playwright smoke: login → create client → see it listed; `tsc`/Biome clean.
 - **Phase:** E2E · **Deps:** T-0.9

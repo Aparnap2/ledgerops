@@ -33,6 +33,16 @@ def alembic_config(url: URL) -> Config:
     return config
 
 
+def app_async_url(base: URL) -> URL:
+    """Same database, connected as the least-privilege application role."""
+    settings = get_settings()
+    return base.set(
+        username=settings.app_database_user,
+        password=settings.app_database_password.get_secret_value(),
+        drivername="postgresql+asyncpg",
+    )
+
+
 def app_engine_url(base: URL) -> URL:
     settings = get_settings()
     return base.set(

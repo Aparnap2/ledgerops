@@ -1,7 +1,4 @@
-"""Async database engine and connectivity probe.
-
-The full session/unit-of-work layer lands in T-0.3.
-"""
+"""Async database engine and connectivity probe."""
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -11,12 +8,17 @@ from backend.infrastructure.config import get_settings
 _engine: AsyncEngine | None = None
 
 
-def get_engine() -> AsyncEngine:
+def configure_engine(url: str | None = None) -> AsyncEngine:
+    """Create (or replace) the process engine. Tests point it at their own database."""
     global _engine
-    if _engine is None:
-        settings = get_settings()
-        _engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    if _engine is not None:
+        raise RuntimeError("engine already configured; dispose it first")
+    _engine = create_async_engine(url or get_settings().database_url, pool_pre_ping=True)
     return _engine
+
+
+def get_engine() -> AsyncEngine:
+    return _engine if _engine is not None else configure_engine()
 
 
 async def check_database() -> None:
