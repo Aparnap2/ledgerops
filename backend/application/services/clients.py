@@ -108,10 +108,23 @@ async def list_clients(
     tenant_id: uuid.UUID,
     limit: int,
     cursor: str | None,
+    q: str | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     size = clamp_limit(limit)
     sql = f"SELECT {CLIENT_COLUMNS} FROM clients WHERE tenant_id = :tenant_id"  # noqa: S608
     params: dict[str, Any] = {"tenant_id": str(tenant_id), "limit": size + 1}
+
+    if q:
+        # Server-side substring search over the identifying fields. Wildcards
+        # in the needle are escaped so they match literally.
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        params["q"] = f"%{escaped}%"
+        sql += (
+            " AND (legal_name ILIKE :q ESCAPE '\\'"
+            " OR coalesce(display_name, '') ILIKE :q ESCAPE '\\'"
+            " OR coalesce(gstin, '') ILIKE :q ESCAPE '\\'"
+            " OR coalesce(email, '') ILIKE :q ESCAPE '\\')"
+        )
 
     if cursor:
         created_at, row_id = decode_cursor(cursor)

@@ -78,10 +78,11 @@ async def list_clients(
     context: CurrentTenant,
     limit: int = Query(default=25, ge=1, le=100),
     cursor: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=255),
 ) -> Page[ClientOut]:
     _require_client_read(context)
     items, next_cursor = await client_service.list_clients(
-        session, tenant_id=context.tenant_id, limit=limit, cursor=cursor
+        session, tenant_id=context.tenant_id, limit=limit, cursor=cursor, q=q
     )
     return Page[ClientOut](
         items=[ClientOut.model_validate(item) for item in items],

@@ -306,3 +306,32 @@ async def test_period_for_another_tenants_client_is_a_404(
 
     listed = await api_client.get(f"/api/clients/{seeded_tenants['client_b']}/periods")
     assert listed.status_code == 404
+
+
+async def test_search_matches_name_gstin_and_email_server_side(
+    api_client: AsyncClient, seeded_user: dict[str, str]
+) -> None:
+    await _enter_firm(api_client, seeded_user)
+    created = await api_client.post(
+        "/api/clients",
+        json=_client_body(
+            legal_name="Searchable Shipping Co",
+            display_name="ShipCo",
+            gstin="29ABCDE9876F1Z2",
+            email="ops@shipco.example",
+        ),
+    )
+    assert created.status_code == 201, created.text
+
+    async def search(q: str) -> list[str]:
+        response = await api_client.get("/api/clients", params={"q": q})
+        assert response.status_code == 200, response.text
+        return [item["legal_name"] for item in response.json()["items"]]
+
+    assert "Searchable Shipping Co" in await search("shipco")
+    assert "Searchable Shipping Co" in await search("shipping")
+    assert "Searchable Shipping Co" in await search("29abcde9876f1z2")
+    assert "Searchable Shipping Co" in await search("ops@shipco")
+    assert await search("no-such-client-xyz") == []
+    # Wildcards in the needle are literal, not patterns.
+    assert await search("%") == []
