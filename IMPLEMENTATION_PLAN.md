@@ -393,7 +393,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** migration up/down; a document cannot reference another tenant's client (FK rejects).
 - **Phase:** INTEGRATION · **Deps:** T-0.3,T-0.4
 
-### T-1.3 — Upload endpoint — ⏳ TODO
+### T-1.3 — Upload endpoint — ⏳ TODO ← NEXT
 - **Scope:** multipart upload; extension allow-list + magic-byte MIME sniff; size cap; streaming SHA-256; malware-scan hook (interface + no-op impl); atomic create document+version+audit; idempotency.
 - **Accept:** spec §12.2 intake cases pass (valid, bad ext, MIME mismatch, empty, oversize); storage written only after DB commit or compensating delete on failure.
 - **Phase:** INTEGRATION · **Deps:** T-1.1,T-1.2,T-0.7,T-0.8
@@ -403,7 +403,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** a poisoned task lands in DLQ after 3 attempts, not lost; retries carry the same correlation id.
 - **Phase:** INTEGRATION · **Deps:** T-0.2
 
-### T-1.5 — Transactional outbox — ⏳ TODO ← NEXT
+### T-1.5 — Transactional outbox — ✅ DONE
 - **Scope:** `outbox_events` table; writer inside domain transactions; relay task with `FOR UPDATE SKIP LOCKED`; idempotent consumer keyed by event id.
 - **Accept:** consumer processed twice → one effect; publisher crash → event still delivered after restart.
 - **Phase:** INTEGRATION · **Deps:** T-1.4

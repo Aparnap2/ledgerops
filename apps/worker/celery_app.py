@@ -111,6 +111,12 @@ def _make_app() -> Celery:
         task_time_limit=360,
         broker_connection_retry_on_startup=True,
         task_acks_on_failure_or_timeout=False,
+        beat_schedule={
+            "ledgerops-outbox-relay": {
+                "task": "ledgerops.outbox.relay",
+                "schedule": 5.0,
+            }
+        },
     )
     return celery_app
 
@@ -254,4 +260,5 @@ def _on_task_retry(
 
 
 # Register built-in tasks (ping) on import.
+from apps.worker import outbox_tasks as _outbox_tasks  # noqa: E402,F401
 from apps.worker import tasks as _tasks  # noqa: E402,F401
