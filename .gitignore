@@ -34,3 +34,9 @@ storage/
 dist/
 build/
 *.egg-info/
+
+# Playwright / E2E
+test-results/
+playwright-report/
+apps/web/lib/api/openapi.json
+apps/web/.e2e/

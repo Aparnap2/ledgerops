@@ -1,7 +1,14 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "files": {
-    "includes": ["**", "!**/.next", "!**/node_modules"]
+    "includes": [
+      "**",
+      "!**/.next",
+      "!**/node_modules",
+      "!lib/api/schema.d.ts",
+      "!**/test-results",
+      "!**/playwright-report"
+    ]
   },
   "formatter": {
     "enabled": true,

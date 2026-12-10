@@ -19,4 +19,7 @@ pnpm -C apps/web biome check .
 echo "-> unit tests"
 uv run pytest -m "not integration and not e2e and not security and not eval"
 
+echo "-> unit tests (web)"
+pnpm -C apps/web test:unit
+
 echo "All local gates green."

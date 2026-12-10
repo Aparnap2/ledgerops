@@ -1,1 +1,9 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+::selection {
+  background-color: rgb(16 185 129 / 0.35);
+}

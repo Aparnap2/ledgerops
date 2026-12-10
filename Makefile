@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help install format format-check lint typecheck test test-integration gates db-migrate db-roles up down ps hooks
+.PHONY: help install format format-check lint typecheck test test-integration test-web-unit e2e-web gates db-migrate db-roles up down ps hooks
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-18s %s\n", $$1, $$2}'
@@ -31,6 +31,12 @@ test: ## Run unit tests only
 
 test-integration: ## Run integration and security tests (requires docker services)
 	uv run pytest -m "integration or security"
+
+test-web-unit: ## Run web unit tests
+	pnpm -C apps/web test:unit
+
+e2e-web: ## Run Playwright web E2E (seeds a throwaway firm, starts API + web)
+	pnpm -C apps/web exec playwright test
 
 gates: ## Run the full local gate sequence
 	./scripts/gates.sh
