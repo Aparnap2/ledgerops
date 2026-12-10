@@ -1,5 +1,7 @@
 """Queue foundation: retries with correlation propagation, DLQ, healthcheck."""
 
+import uuid
+
 import pytest
 import structlog
 from sqlalchemy import create_engine, text
@@ -43,7 +45,8 @@ def test_poison_task_retries_then_dead_letters(
 ) -> None:
     executions.clear()
     structlog.contextvars.clear_contextvars()
-    structlog.contextvars.bind_contextvars(correlation_id="corr-poison-1")
+    corr_id = f"corr-poison-{uuid.uuid4().hex[:8]}"
+    structlog.contextvars.bind_contextvars(correlation_id=corr_id)
     try:
         result = poison.apply_async(kwargs={"tenant_id": seeded_user["tenant"]})
         with pytest.raises(RuntimeError, match="poison pill"):
@@ -52,15 +55,16 @@ def test_poison_task_retries_then_dead_letters(
         structlog.contextvars.clear_contextvars()
 
     # 1 initial attempt + 3 retries, all under the same correlation id.
-    assert executions == ["corr-poison-1"] * 4
+    assert executions == [corr_id] * 4
 
     engine = create_engine(test_database_url)
     with engine.connect() as conn:
         row = conn.execute(
             text(
                 "SELECT tenant_id, correlation_id, attempts, exception_type, task_name "
-                "FROM dead_letter_tasks WHERE correlation_id = 'corr-poison-1'"
-            )
+                "FROM dead_letter_tasks WHERE correlation_id = :corr"
+            ),
+            {"corr": corr_id},
         ).one()
     engine.dispose()
 
@@ -77,7 +81,8 @@ def test_poison_task_retries_then_dead_letters(
             {"t": seeded_user["tenant"]},
         )
         visible = conn.execute(
-            text("SELECT count(*) FROM dead_letter_tasks WHERE correlation_id = 'corr-poison-1'")
+            text("SELECT count(*) FROM dead_letter_tasks WHERE correlation_id = :corr"),
+            {"corr": corr_id},
         ).scalar_one()
     app_engine.dispose()
     assert visible == 1
