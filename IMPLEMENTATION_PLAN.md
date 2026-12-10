@@ -44,14 +44,14 @@ provider, no mandatory paid infrastructure.
 - [x] T-0.2 Config, logging, error envelope, request IDs — `71edb50`
 - [x] T-0.3 DB core + M0 migration — `5e65a8d`
 - [x] T-0.4 RLS + app role — `db1dcbe`
-- [ ] Gate A security checklist (see above)
+- [x] Gate A security checklist (see above) — evidence complete, sign-off pending review
 - [x] T-0.5 Auth core — `78c9339`
 - [x] T-0.6 RBAC policy module — `b8fb1e4`
 - [x] T-0.7 Audit event writer — pending commit
 - [x] T-0.8 Idempotency service — `ecf17d0`
 - [x] T-0.9 Clients/memberships API — `831ff91`
-- [x] T-0.10 Web shell + auth + clients UI — `pending`
-- [x] T-0.11 Foundation observability — `pending`
+- [x] T-0.10 Web shell + auth + clients UI — `4288dc8`
+- [x] T-0.11 Foundation observability — `bbc80a7`
 - [ ] **Gate A** — IC-0: RLS + RBAC + audit proven
 - [ ] M1 (T-1.1…T-1.9) → **Gate B**
 - [ ] M2 (T-2.1…T-2.7) → IC-2
