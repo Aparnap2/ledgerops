@@ -184,7 +184,7 @@ async def upload_document(
     storage: StorageBackend,
     scanner: MalwareScanner,
     tenant_id: uuid.UUID,
-    actor_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
     client_id: uuid.UUID,
     period_id: uuid.UUID | None,
     document_type: str | None,
@@ -192,6 +192,8 @@ async def upload_document(
     stream: AsyncIterator[bytes],
     idempotency_key: str | None,
     max_bytes: int,
+    source_channel: str = "WEB",
+    received_from: str | None = None,
 ) -> UploadOutcome:
     await _resolve_client(session, tenant_id, client_id)
     if period_id is not None:
@@ -275,7 +277,7 @@ async def upload_document(
             await audit.record(
                 session,
                 tenant_id=tenant_id,
-                actor_type="USER",
+                actor_type="USER" if actor_id else "SYSTEM",
                 actor_id=actor_id,
                 action="document.duplicate_detected",
                 resource_type="document",
@@ -305,9 +307,9 @@ async def upload_document(
                             "INSERT INTO documents "  # noqa: S608 - constant column list
                             "(id, tenant_id, client_id, period_id, document_type, status, "
                             " original_filename, mime_type, storage_key, sha256, file_size_bytes, "
-                            " source_channel, created_by) "
+                            " source_channel, received_from, created_by) "
                             "VALUES (:id, :t, :c, :p, :dtype, 'RECEIVED', :fname, :mime, :key, "
-                            " :sha, :size, 'WEB', :actor) "
+                            " :sha, :size, :channel, :received_from, :actor) "
                             f"RETURNING {DOCUMENT_COLUMNS}"
                         ),
                         {
@@ -321,7 +323,9 @@ async def upload_document(
                             "key": final_key,
                             "sha": stored.sha256,
                             "size": stored.size_bytes,
-                            "actor": str(actor_id),
+                            "channel": source_channel,
+                            "received_from": received_from,
+                            "actor": str(actor_id) if actor_id else None,
                         },
                     )
                 )
@@ -340,7 +344,7 @@ async def upload_document(
                         "d": str(document_id),
                         "key": final_key,
                         "sha": stored.sha256,
-                        "actor": str(actor_id),
+                        "actor": str(actor_id) if actor_id else None,
                     },
                 )
             ).scalar_one()
@@ -364,7 +368,7 @@ async def upload_document(
             await audit.record(
                 session,
                 tenant_id=tenant_id,
-                actor_type="USER",
+                actor_type="USER" if actor_id else "SYSTEM",
                 actor_id=actor_id,
                 action="document.uploaded",
                 resource_type="document",

@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     s3_region: str = "us-east-1"
     storage_backend: str = "local"  # local | s3
     max_document_bytes: int = 25 * 1024 * 1024
+    gmail_api_base_url: str = "http://localhost:3001"
+    imap_host: str | None = None
+    imap_port: int = 993
+    imap_username: str | None = None
+    imap_password: SecretStr | None = None
+    imap_mailbox: str = "INBOX"
+    email_poll_limit: int = 10
     local_storage_root: str = ".data/storage"
 
     service_name: str = "ledgerops-api"

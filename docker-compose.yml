@@ -61,7 +61,16 @@ services:
     volumes:
       - ledgerops_objectdata:/data
 
+  mock-gmail:
+    image: mockoon/cli:latest
+    command: ["--data", "/data/gmail.json", "--port", "8080"]
+    volumes:
+      - ./infrastructure/mockoon:/data:ro
+    ports:
+      - "3001:8080"
+
 volumes:
   ledgerops_pgdata:
   ledgerops_redisdata:
   ledgerops_objectdata:
+

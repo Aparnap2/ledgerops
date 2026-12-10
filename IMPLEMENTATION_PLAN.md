@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 49
-- Completed: 10
-- Remaining: 39
+- Completed: 19
+- Remaining: 30
 - Current milestone: M1 — Document infrastructure
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -53,7 +53,16 @@ provider, no mandatory paid infrastructure.
 - [x] T-0.10 Web shell + auth + clients UI — `4288dc8`
 - [x] T-0.11 Foundation observability — `bbc80a7`
 - [x] **Gate A** — IC-0: **APPROVED 2026-12-10** (evidence at `f350fab`; PR #1 remains draft/unmerged)
-- [ ] M1 (T-1.1…T-1.9) → **Gate B**
+- [x] T-1.1 Storage abstraction — `272b7a4`
+- [x] T-1.2 Documents schema (migration 0009) — `d92a0eb`
+- [x] T-1.4 Queue foundation + DLQ (migration 0010) — `5b275cc`
+- [x] T-1.5 Transactional outbox (migration 0011) — `15671d7`
+- [x] T-1.3 Secure upload (intake pipeline) — `b579782`
+- [x] T-1.6 Safe reprocessing (migration 0012) — `e14d44c`
+- [x] T-1.7 Document inbox API — `8687edf`
+- [x] T-1.8 Inbox + upload UI — `0a202e3`
+- [x] T-1.9 Integration contract + Mockoon evidence (migration 0013) — `pending`
+- [ ] M1 (T-1.1…T-1.9) → **Gate B** — evidence complete, awaiting founder review
 - [ ] M2 (T-2.1…T-2.7) → IC-2
 - [ ] M3 (T-3.1…T-3.6) → **Gate C**
 - [ ] M4 (T-4.1…T-4.8) → **Gate V**, then **Gate E**
@@ -423,12 +432,25 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** Playwright: upload PDF → row appears with RECEIVED; validation error rendered inline.
 - **Phase:** E2E · **Deps:** T-1.7,T-0.10
 
-### T-1.9 — Email intake (P1) — ⏳ TODO ← NEXT
-- **Scope:** inbound webhook (provider-agnostic payload) + optional IMAP poller; sender→client resolution; attachments normalized into the same intake path.
-- **Accept:** duplicate delivery → one document; unknown sender → `CLIENT_UNRESOLVED`, never guessed.
-- **Phase:** INTEGRATION · **Deps:** T-1.3
+### T-1.9 — Integration contract + Mockoon evidence (P1) — ✅ DONE
+- **Approved scope (2026-12-10, founder):** 1A provider-neutral contract + Mockoon fixtures + failure tests (real Gmail/M365 adapters deferred post-Gate B); 2A tenant-owned mailbox connection record is the tenant authority — never trust tenant_slug/tenant ids from webhook payloads — plus per-connection webhook-secret authentication validated against the connection record; 3A Gmail-only Mockoon env for Gate B (watch/history/messages/attachments + Pub/Sub-style notifications, duplicate/invalid/429/500/missed scenarios); 4A IMAP retained as disabled-by-default fallback adapter, NO 60s beat, no polling-primary behaviour. See `docs/M1_AUTONOMOUS_MANDATE.md`.
+- **Scope:** `integration_connections` + `integration_events` receipts (migration 0013); Gmail adapter (sync HTTP client) behind the provider port; notification-only webhook (persist + dedupe + outbox, ack 202); worker consumer fetching via adapter into the shared upload pipeline; history reconciliation + watch renewal tasks; Mockoon env (`infrastructure/mockoon/gmail.json`, compose `mock-gmail` on :3001).
+- **Accept (Gate B):** duplicate notification → one document; invalid webhook auth → 401; provider 429 → bounded retry; provider 500 × retries → DLQ; missed notification recovered by reconciliation; tenant isolation across connections/events/documents; IMAP inactive unless configured; Mockoon tests need no live Gmail credentials.
+- **Phase:** INTEGRATION · **Deps:** T-1.3, T-1.4, T-1.5
 
 ---
+
+### Gate B checklist (IC-1) — evidence at review time
+
+- [x] Upload → storage → DB → outbox → relay → queue → worker → status → audit demonstrated end-to-end
+- [x] Tenant isolation across documents, events, connections (RLS + composite FKs)
+- [x] Retries bounded (3 + backoff); DLQ captures exhausted tasks with correlation ids
+- [x] Duplicate upload/notification/reprocess create no duplicate documents or active runs
+- [x] Reprocessing: FAILED-only reset, prior runs superseded (history retained)
+- [x] Correlation/trace propagation API → outbox → Celery → worker; lifecycle logs structured
+- [x] T-1.9 Mockoon scenarios: duplicate, invalid auth, 429 retry, 500→DLQ, missed→reconciled
+- [x] Full gates green: scripts/gates.sh, pytest, web unit, Playwright E2E, alembic check
+
 
 ## M2 — AI processing (classification, extraction, evidence)
 

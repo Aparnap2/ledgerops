@@ -1,0 +1,396 @@
+"""Integration worker tasks: process notifications, reconcile, renew watches.
+
+``process_message`` is the outbox consumer for ``integration.message_received``:
+claim the receipt → fetch via adapter → resolve sender→client in the
+connection's tenant (never guessed) → ingest attachments through the shared
+pipeline → complete the receipt. Provider errors propagate so Celery
+retries with backoff and eventually dead-letters.
+"""
+
+import asyncio
+import json
+import threading
+from typing import Any
+
+import structlog
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+
+from apps.worker.celery_app import app
+from apps.worker.outbox_tasks import register_route
+from backend.application.services import integrations as integration_service
+from backend.application.services.scanning import NoOpMalwareScanner
+from backend.infrastructure.config import Settings, get_settings
+from backend.infrastructure.integrations.gmail.client import gmail_adapter
+from backend.infrastructure.storage import create_storage
+
+logger = structlog.get_logger(__name__)
+
+
+def _adapter_for(provider: str, settings: Settings) -> Any:
+    if provider == "GMAIL":
+        return gmail_adapter(settings.gmail_api_base_url)
+    raise RuntimeError(f"no adapter implemented for provider {provider} (post-Gate B)")
+
+
+def _owner_engine() -> Engine:
+    return create_engine(get_settings().database_url_sync)
+
+
+async def _ingest(
+    settings: Settings, tenant_id: Any, client_id: Any, sender: str, attachments: Any
+) -> list[dict[str, Any]]:
+    """Ingest with a locally-scoped engine (disposed with the call).
+
+    The shared process engine is bound to whichever loop configured it
+    first; a per-call engine keeps worker ingestion correct regardless of
+    the calling loop (and is cheap at email-ingestion rates).
+    """
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    engine = create_async_engine(settings.database_url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as session:
+            return await integration_service.ingest_attachments(
+                session,
+                storage=create_storage(settings),
+                scanner=NoOpMalwareScanner(),
+                tenant_id=tenant_id,
+                client_id=client_id,
+                sender_email=sender,
+                attachments=attachments,
+                source_channel="EMAIL",
+                max_bytes=settings.max_document_bytes,
+            )
+    finally:
+        await engine.dispose()
+
+
+class _WorkerLoop:
+    """Dedicated event-loop thread for async ingestion from sync workers."""
+
+    def __init__(self) -> None:
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(
+            target=self._loop.run_forever, name="ledgerops-worker-loop", daemon=True
+        )
+        self._thread.start()
+
+    def run(self, coro: Any) -> Any:
+        return asyncio.run_coroutine_threadsafe(coro, self._loop).result()
+
+
+_worker_loop: _WorkerLoop | None = None
+
+
+def run_ingest(
+    settings: Settings, tenant_id: Any, client_id: Any, sender: str, attachments: Any
+) -> list[dict[str, Any]]:
+    """Run async ingestion on the persistent worker-loop thread."""
+    global _worker_loop
+    if _worker_loop is None:
+        _worker_loop = _WorkerLoop()
+    result: list[dict[str, Any]] = _worker_loop.run(
+        _ingest(settings, tenant_id, client_id, sender, attachments)
+    )
+    return result
+
+
+def _resolve_client(engine: Engine, tenant_id: Any, sender: str | None) -> Any | None:
+    """Exactly-one client by email in this tenant, else None (never guessed)."""
+    if not sender:
+        return None
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id FROM clients WHERE tenant_id = :t "
+                "AND lower(email) = lower(:sender) AND status = 'ACTIVE'"
+            ),
+            {"t": str(tenant_id), "sender": sender},
+        ).all()
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def _mark_receipt(
+    engine: Engine,
+    receipt_id: Any,
+    *,
+    status: str,
+    document_ids: list[str] | None = None,
+    last_error: str | None = None,
+) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE integration_events SET status = :status, "
+                "document_ids = CAST(:ids AS jsonb), last_error = :error, "
+                "attempts = attempts + 1, updated_at = now() WHERE id = :id"
+            ),
+            {
+                "status": status,
+                "ids": json.dumps(document_ids or []),
+                "error": last_error,
+                "id": str(receipt_id),
+            },
+        )
+
+
+def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> dict[str, Any]:
+    raw_nested = event.get("payload")
+    nested: dict[str, Any] = raw_nested if isinstance(raw_nested, dict) else {}
+    receipt_id = event.get("receipt_id") or nested.get("receipt_id")
+    connection_id = event.get("connection_id") or nested.get("connection_id")
+    provider_message_id = str(event.get("provider_message_id") or nested.get("provider_message_id"))
+
+    with engine.connect() as conn:
+        receipt = (
+            conn.execute(
+                text(
+                    "SELECT status, tenant_id, document_ids FROM integration_events WHERE id = :id"
+                ),
+                {"id": str(receipt_id)},
+            )
+            .mappings()
+            .first()
+        )
+        if receipt is None:
+            return {"missing": True}
+        if receipt["status"] == "COMPLETED":
+            return {"duplicate": True}
+        connection = (
+            conn.execute(
+                text(
+                    "SELECT tenant_id, provider, external_mailbox_id, history_cursor, status "
+                    "FROM integration_connections WHERE id = :id"
+                ),
+                {"id": str(connection_id)},
+            )
+            .mappings()
+            .one()
+        )
+    tenant_id = connection["tenant_id"]
+    adapter = _adapter_for(str(connection["provider"]), settings)
+
+    # History-only notifications: resolve changed messages at processing time.
+    if provider_message_id.startswith("history:"):
+        page = adapter.list_history_since(connection["history_cursor"])
+        created = 0
+        for message_id in page.message_ids:
+            with engine.begin() as conn:
+                inserted = conn.execute(
+                    text(
+                        "INSERT INTO integration_events "
+                        "(tenant_id, connection_id, provider_event_id, provider_message_id) "
+                        "VALUES (:t, :c, :eid, :mid) "
+                        "ON CONFLICT (connection_id, provider_event_id) DO NOTHING RETURNING id"
+                    ),
+                    {
+                        "t": str(tenant_id),
+                        "c": str(connection_id),
+                        "eid": f"reconcile:{connection['history_cursor']}:{message_id}",
+                        "mid": message_id,
+                    },
+                ).first()
+            if inserted is not None:
+                created += 1
+        if page.next_cursor:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "UPDATE integration_connections SET history_cursor = :cursor, "
+                        "updated_at = now() WHERE id = :id"
+                    ),
+                    {"cursor": page.next_cursor, "id": str(connection_id)},
+                )
+        _mark_receipt(engine, receipt_id, status="COMPLETED", document_ids=[])
+        return {"history_resolved": created}
+
+    # Same message via a different notification: already completed elsewhere.
+    with engine.connect() as conn:
+        prior = conn.execute(
+            text(
+                "SELECT document_ids FROM integration_events "
+                "WHERE connection_id = :c AND provider_message_id = :m AND status = 'COMPLETED' "
+                "LIMIT 1"
+            ),
+            {"c": str(connection_id), "m": provider_message_id},
+        ).first()
+    if prior is not None:
+        _mark_receipt(engine, receipt_id, status="COMPLETED", document_ids=list(prior[0] or []))
+        return {"duplicate": True}
+
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE integration_events SET status = 'PROCESSING', attempts = attempts + 1, "
+                "updated_at = now() WHERE id = :id"
+            ),
+            {"id": str(receipt_id)},
+        )
+
+    message = adapter.fetch_message(provider_message_id)
+    client_id = _resolve_client(engine, tenant_id, message.sender_email)
+    if client_id is None:
+        _mark_receipt(
+            engine, receipt_id, status="FAILED", last_error="CLIENT_UNRESOLVED: sender not matched"
+        )
+        logger.warning(
+            "integration.client_unresolved",
+            connection_id=str(connection_id),
+            provider_message_id=provider_message_id,
+            sender=message.sender_email,
+        )
+        return {"unresolved": True}
+
+    from backend.domain.integrations.events import Attachment
+
+    attachments = [
+        Attachment(
+            filename=ref.filename,
+            data=adapter.fetch_attachment(provider_message_id, ref.attachment_id),
+        )
+        for ref in message.attachments
+    ]
+    if not attachments:
+        _mark_receipt(engine, receipt_id, status="FAILED", last_error="NO_ATTACHMENTS")
+        return {"unresolved": True}
+
+    documents = run_ingest(settings, tenant_id, client_id, message.sender_email or "", attachments)
+    document_ids = [str(d["id"]) for d in documents]
+    _mark_receipt(engine, receipt_id, status="COMPLETED", document_ids=document_ids)
+    logger.info(
+        "integration.message_processed",
+        connection_id=str(connection_id),
+        provider_message_id=provider_message_id,
+        documents=len(document_ids),
+    )
+    return {"processed": True, "documents": len(document_ids)}
+
+
+@app.task(name="ledgerops.integrations.process_message")
+def process_message(event: dict[str, Any]) -> dict[str, Any]:
+    settings = get_settings()
+    engine = _owner_engine()
+    try:
+        return _process_one(engine, settings, event)
+    finally:
+        engine.dispose()
+
+
+def reconcile_connection(engine: Engine, settings: Settings, connection: Any) -> int:
+    """Discover missed notifications via provider history. Returns new receipts."""
+    adapter = _adapter_for(str(connection["provider"]), settings)
+    page = adapter.list_history_since(connection["history_cursor"])
+    created = 0
+    for message_id in page.message_ids:
+        with engine.begin() as conn:
+            inserted = conn.execute(
+                text(
+                    "INSERT INTO integration_events "
+                    "(tenant_id, connection_id, provider_event_id, provider_message_id) "
+                    "VALUES (:t, :c, :eid, :mid) "
+                    "ON CONFLICT (connection_id, provider_event_id) DO NOTHING RETURNING id"
+                ),
+                {
+                    "t": str(connection["tenant_id"]),
+                    "c": str(connection["id"]),
+                    "eid": f"reconcile:{connection['history_cursor']}:{message_id}",
+                    "mid": message_id,
+                },
+            ).first()
+            if inserted is None:
+                continue
+            conn.execute(
+                text(
+                    "INSERT INTO outbox_events "
+                    "(tenant_id, aggregate_type, aggregate_id, event_type, payload, correlation_id) "
+                    "VALUES (:t, 'integration_connection', :c, 'integration.message_received', "
+                    "CAST(:payload AS jsonb), :corr)"
+                ),
+                {
+                    "t": str(connection["tenant_id"]),
+                    "c": str(connection["id"]),
+                    "payload": json.dumps(
+                        {
+                            "receipt_id": str(inserted[0]),
+                            "connection_id": str(connection["id"]),
+                            "provider_message_id": message_id,
+                            "provider_event_id": f"reconcile:{connection['history_cursor']}:{message_id}",
+                        }
+                    ),
+                    "corr": None,
+                },
+            )
+            created += 1
+    if page.next_cursor:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE integration_connections SET history_cursor = :cursor, "
+                    "updated_at = now() WHERE id = :id"
+                ),
+                {"cursor": page.next_cursor, "id": str(connection["id"])},
+            )
+    return created
+
+
+def _active_connections(engine: Engine, provider: str) -> list[Any]:
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(
+                text(
+                    "SELECT id, tenant_id, provider, external_mailbox_id, history_cursor, "
+                    "watch_expires_at FROM integration_connections "
+                    "WHERE status = 'ACTIVE' AND provider = :provider"
+                ),
+                {"provider": provider},
+            )
+            .mappings()
+            .all()
+        )
+        return list(rows)
+
+
+@app.task(name="ledgerops.integrations.reconcile")
+def reconcile_tick() -> dict[str, int]:
+    settings = get_settings()
+    engine = _owner_engine()
+    try:
+        created = 0
+        for connection in _active_connections(engine, "GMAIL"):
+            created += reconcile_connection(engine, settings, connection)
+        return {"created": created}
+    finally:
+        engine.dispose()
+
+
+@app.task(name="ledgerops.integrations.renew_subscriptions")
+def renew_subscriptions_tick() -> dict[str, int]:
+    settings = get_settings()
+    engine = _owner_engine()
+    renewed = 0
+    try:
+        for connection in _active_connections(engine, "GMAIL"):
+            expires = connection["watch_expires_at"]
+            from datetime import UTC, datetime, timedelta
+
+            if expires is not None and expires > datetime.now(UTC) + timedelta(days=1):
+                continue
+            adapter = _adapter_for("GMAIL", settings)
+            new_expiry = adapter.renew_subscription(str(connection["external_mailbox_id"]))
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "UPDATE integration_connections SET watch_expires_at = :exp, "
+                        "updated_at = now() WHERE id = :id"
+                    ),
+                    {"exp": new_expiry, "id": str(connection["id"])},
+                )
+            renewed += 1
+        return {"renewed": renewed}
+    finally:
+        engine.dispose()
+
+
+register_route("integration.message_received", "ledgerops.integrations.process_message")

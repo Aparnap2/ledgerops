@@ -23,11 +23,17 @@ def register_route(event_type: str, task_name: str) -> None:
 
 
 def _publish(event: RelayEvent) -> None:
-    app.send_task(
-        EVENT_ROUTES[event.event_type],
-        kwargs={"event": dict(payload_for(event))},
-        headers=headers_for(event),
-    )
+    # Flatten the event payload into the delivery so consumers receive
+    # receipt_id / provider_message_id at the top level.
+    delivery = {**dict(payload_for(event)), **event.payload}
+    task_name = EVENT_ROUTES[event.event_type]
+    task = app.tasks.get(task_name)
+    if task is not None:
+        # apply_async (unlike send_task) honors task_always_eager, which the
+        # integration tests rely on; in production both hit the broker.
+        task.apply_async(kwargs={"event": delivery}, headers=headers_for(event))
+    else:
+        app.send_task(task_name, kwargs={"event": delivery}, headers=headers_for(event))
 
 
 @app.task(name="ledgerops.outbox.relay")

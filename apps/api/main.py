@@ -14,6 +14,7 @@ from apps.api.middleware.request_context import RequestContextMiddleware
 from apps.api.routes.auth import router as auth_router
 from apps.api.routes.clients import router as clients_router
 from apps.api.routes.documents import router as documents_router
+from apps.api.routes.integrations import router as integrations_router
 from apps.api.routes.members import router as members_router
 from backend.infrastructure.cache import check_redis, close_redis
 from backend.infrastructure.config import Settings, get_settings
@@ -75,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(clients_router)
     app.include_router(documents_router)
+    app.include_router(integrations_router)
     app.include_router(members_router)
 
     @app.get("/health", tags=["ops"])
