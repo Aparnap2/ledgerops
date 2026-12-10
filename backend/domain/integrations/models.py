@@ -100,3 +100,41 @@ class IntegrationEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class IntegrationMessageClaim(Base):
+    """Database-enforced single owner for processing one provider message."""
+
+    __tablename__ = "integration_message_claims"
+    __table_args__ = (
+        UniqueConstraint(
+            "connection_id",
+            "provider_message_id",
+            name="uq_integration_message_claims_connection_message",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "connection_id"],
+            ["integration_connections.tenant_id", "integration_connections.id"],
+            name="fv_integration_message_claims_tenant_connection",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "status IN ('PROCESSING', 'COMPLETED', 'FAILED')",
+            name="ck_integration_message_claims_status",
+        ),
+        Index("idx_integration_message_claims_tenant", "tenant_id", "claimed_at"),
+    )
+
+    connection_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    provider_message_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    receipt_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="PROCESSING")
+    document_ids: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default="[]")
+    last_error: Mapped[str | None] = mapped_column(Text)
+    claimed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

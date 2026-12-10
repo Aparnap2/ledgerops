@@ -10,6 +10,7 @@ retries with backoff and eventually dead-letters.
 import asyncio
 import json
 import threading
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -136,6 +137,132 @@ def _mark_receipt(
         )
 
 
+CLAIM_TTL_SECONDS = 600
+CLAIM_WAIT_SECONDS = 30.0
+_CLAIM_POLL_SECONDS = 0.25
+
+
+class MessageClaimBusy(RuntimeError):
+    """Another worker holds this message's claim and it has not expired."""
+
+
+def _acquire_claim(
+    engine: Engine,
+    *,
+    tenant_id: Any,
+    connection_id: Any,
+    provider_message_id: str,
+    receipt_id: Any,
+) -> tuple[str, list[Any], str | None]:
+    """Atomically claim (connection, message) processing.
+
+    Returns ("owned", [], None), ("completed", document_ids, None), or
+    ("failed", [], error). Waits briefly for a concurrent owner to finish;
+    raises MessageClaimBusy if the claim stays fresh-held past the wait
+    window (Celery retry then re-enters and resumes/takes over).
+    """
+    import time as _time
+
+    deadline = _time.monotonic() + CLAIM_WAIT_SECONDS
+    while True:
+        with engine.begin() as conn:
+            inserted = conn.execute(
+                text(
+                    "INSERT INTO integration_message_claims "
+                    "(tenant_id, connection_id, provider_message_id, receipt_id, status) "
+                    "VALUES (:t, :c, :m, :r, 'PROCESSING') "
+                    "ON CONFLICT (connection_id, provider_message_id) DO NOTHING "
+                    "RETURNING connection_id"
+                ),
+                {
+                    "t": str(tenant_id),
+                    "c": str(connection_id),
+                    "m": provider_message_id,
+                    "r": str(receipt_id),
+                },
+            ).first()
+            if inserted is not None:
+                return ("owned", [], None)
+            row = (
+                conn.execute(
+                    text(
+                        "SELECT receipt_id, status, document_ids, last_error, claimed_at "
+                        "FROM integration_message_claims "
+                        "WHERE connection_id = :c AND provider_message_id = :m"
+                    ),
+                    {"c": str(connection_id), "m": provider_message_id},
+                )
+                .mappings()
+                .one()
+            )
+            if row["status"] == "COMPLETED":
+                return ("completed", list(row["document_ids"] or []), None)
+            if row["status"] == "FAILED":
+                return ("failed", [], str(row["last_error"] or "processing failed"))
+            if str(row["receipt_id"]) == str(receipt_id):
+                conn.execute(
+                    text(
+                        "UPDATE integration_message_claims SET claimed_at = now() "
+                        "WHERE connection_id = :c AND provider_message_id = :m"
+                    ),
+                    {"c": str(connection_id), "m": provider_message_id},
+                )
+                return ("owned", [], None)
+            cutoff = datetime.now(UTC) - timedelta(seconds=CLAIM_TTL_SECONDS)
+            if row["claimed_at"] < cutoff:
+                took = conn.execute(
+                    text(
+                        "UPDATE integration_message_claims SET receipt_id = :r, claimed_at = now() "
+                        "WHERE connection_id = :c AND provider_message_id = :m "
+                        "AND status = 'PROCESSING' AND claimed_at < :cutoff "
+                        "RETURNING connection_id"
+                    ),
+                    {
+                        "r": str(receipt_id),
+                        "c": str(connection_id),
+                        "m": provider_message_id,
+                        "cutoff": cutoff,
+                    },
+                ).first()
+                if took is not None:
+                    logger.warning(
+                        "integration.claim_taken_over",
+                        connection_id=str(connection_id),
+                        provider_message_id=provider_message_id,
+                    )
+                    return ("owned", [], None)
+        if _time.monotonic() >= deadline:
+            raise MessageClaimBusy(f"message {provider_message_id} claim held by another worker")
+        _time.sleep(_CLAIM_POLL_SECONDS)
+
+
+def _finish_claim(
+    engine: Engine,
+    *,
+    connection_id: Any,
+    provider_message_id: str,
+    status: str,
+    document_ids: list[str] | None = None,
+    last_error: str | None = None,
+) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE integration_message_claims SET status = :status, "
+                "document_ids = CAST(:ids AS jsonb), last_error = :error, "
+                "completed_at = now() "
+                "WHERE connection_id = :c AND provider_message_id = :m"
+            ),
+            {
+                "status": status,
+                "ids": json.dumps(document_ids or []),
+                "error": last_error,
+                "c": str(connection_id),
+                "m": provider_message_id,
+            },
+        )
+
+
 def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> dict[str, Any]:
     raw_nested = event.get("payload")
     nested: dict[str, Any] = raw_nested if isinstance(raw_nested, dict) else {}
@@ -203,22 +330,36 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
                     ),
                     {"cursor": page.next_cursor, "id": str(connection_id)},
                 )
+        _finish_claim(
+            engine,
+            connection_id=connection_id,
+            provider_message_id=provider_message_id,
+            status="COMPLETED",
+            document_ids=[],
+        )
         _mark_receipt(engine, receipt_id, status="COMPLETED", document_ids=[])
         return {"history_resolved": created}
 
-    # Same message via a different notification: already completed elsewhere.
-    with engine.connect() as conn:
-        prior = conn.execute(
-            text(
-                "SELECT document_ids FROM integration_events "
-                "WHERE connection_id = :c AND provider_message_id = :m AND status = 'COMPLETED' "
-                "LIMIT 1"
-            ),
-            {"c": str(connection_id), "m": provider_message_id},
-        ).first()
-    if prior is not None:
-        _mark_receipt(engine, receipt_id, status="COMPLETED", document_ids=list(prior[0] or []))
+    # Database-enforced message claim: exactly one worker ingests a given
+    # (connection, provider_message_id); duplicates observe the outcome.
+    claim_kind, claim_document_ids, claim_error = _acquire_claim(
+        engine,
+        tenant_id=tenant_id,
+        connection_id=connection_id,
+        provider_message_id=provider_message_id,
+        receipt_id=receipt_id,
+    )
+    if claim_kind == "completed":
+        _mark_receipt(
+            engine,
+            receipt_id,
+            status="COMPLETED",
+            document_ids=[str(d) for d in claim_document_ids],
+        )
         return {"duplicate": True}
+    if claim_kind == "failed":
+        _mark_receipt(engine, receipt_id, status="FAILED", last_error=claim_error)
+        return {"duplicate_failed": True}
 
     with engine.begin() as conn:
         conn.execute(
@@ -232,6 +373,13 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
     message = adapter.fetch_message(provider_message_id)
     client_id = _resolve_client(engine, tenant_id, message.sender_email)
     if client_id is None:
+        _finish_claim(
+            engine,
+            connection_id=connection_id,
+            provider_message_id=provider_message_id,
+            status="FAILED",
+            last_error="CLIENT_UNRESOLVED: sender not matched",
+        )
         _mark_receipt(
             engine, receipt_id, status="FAILED", last_error="CLIENT_UNRESOLVED: sender not matched"
         )
@@ -253,11 +401,25 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
         for ref in message.attachments
     ]
     if not attachments:
+        _finish_claim(
+            engine,
+            connection_id=connection_id,
+            provider_message_id=provider_message_id,
+            status="FAILED",
+            last_error="NO_ATTACHMENTS",
+        )
         _mark_receipt(engine, receipt_id, status="FAILED", last_error="NO_ATTACHMENTS")
         return {"unresolved": True}
 
     documents = run_ingest(settings, tenant_id, client_id, message.sender_email or "", attachments)
     document_ids = [str(d["id"]) for d in documents]
+    _finish_claim(
+        engine,
+        connection_id=connection_id,
+        provider_message_id=provider_message_id,
+        status="COMPLETED",
+        document_ids=document_ids,
+    )
     _mark_receipt(engine, receipt_id, status="COMPLETED", document_ids=document_ids)
     logger.info(
         "integration.message_processed",

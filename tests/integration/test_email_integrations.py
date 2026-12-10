@@ -272,6 +272,10 @@ async def test_reconciliation_recovers_missed_notification(
             {"t": seeded_user["tenant"]},
         )
         conn.execute(
+            text("DELETE FROM integration_message_claims WHERE tenant_id = :t"),
+            {"t": seeded_user["tenant"]},
+        )
+        conn.execute(
             text("UPDATE integration_connections SET history_cursor = '1000' WHERE id = :id"),
             {"id": connection_id},
         )
@@ -374,3 +378,221 @@ def test_imap_poll_disabled_by_default_and_not_scheduled() -> None:
     assert "ledgerops.email.poll" not in celery_app.conf.beat_schedule
     result = poll_email()
     assert result["enabled"] is False  # type: ignore[comparison-overlap]
+
+
+def _receipts_for(
+    test_database_url: URL, connection_id: str, message_id: str
+) -> list[dict[str, object]]:
+    engine = create_engine(test_database_url)
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(
+                text(
+                    "SELECT id, status, document_ids FROM integration_events "
+                    "WHERE connection_id = :c AND provider_message_id = :m ORDER BY created_at"
+                ),
+                {"c": connection_id, "m": message_id},
+            )
+            .mappings()
+            .all()
+        )
+    engine.dispose()
+    return [dict(r) for r in rows]
+
+
+def _event_for(
+    receipt: dict[str, object], connection_id: str, message_id: str
+) -> dict[str, object]:
+    return {
+        "receipt_id": str(receipt["id"]),
+        "connection_id": connection_id,
+        "provider_message_id": message_id,
+    }
+
+
+async def test_concurrent_duplicate_notifications_ingest_once(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from apps.worker.integration_tasks import process_message
+    from backend.infrastructure.integrations.gmail.client import gmail_adapter
+
+    api, _settings, connection_id = gmail_api
+    assert (await _notify(api, connection_id, "msg-1", "evt-conc-1")).status_code == 202
+    assert (await _notify(api, connection_id, "msg-1", "evt-conc-2")).status_code == 202
+
+    real_adapter = gmail_adapter("http://localhost:3001")
+
+    class SlowAdapter:
+        def fetch_message(self, message_id: str):  # type: ignore[no-untyped-def]
+            time.sleep(1.0)
+            return real_adapter.fetch_message(message_id)
+
+        def fetch_attachment(self, mid: str, aid: str) -> bytes:
+            return real_adapter.fetch_attachment(mid, aid)
+
+        def list_history_since(self, cursor: object) -> object:
+            return real_adapter.list_history_since(cursor)  # type: ignore[arg-type]
+
+        def renew_subscription(self, mailbox: str):  # type: ignore[no-untyped-def]
+            return real_adapter.renew_subscription(mailbox)
+
+    monkeypatch.setattr(
+        "apps.worker.integration_tasks._adapter_for",
+        lambda provider, settings: SlowAdapter(),
+    )
+
+    receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    assert len(receipts) == 2
+    events = [_event_for(r, connection_id, "msg-1") for r in receipts]
+
+    barrier = threading.Barrier(2)
+
+    def run(event: dict[str, object]) -> dict[str, object]:
+        barrier.wait(timeout=10)
+        return process_message.apply(args=[event]).get(timeout=30)  # type: ignore[return-value]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(run, event) for event in events]
+        results = [f.result(timeout=60) for f in futures]
+
+    outcomes = [sorted(r.keys()) for r in results]
+    assert ["documents", "processed"] in outcomes or ["processed"] in str(results)
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 1
+    )
+    final_receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    assert {r["status"] for r in final_receipts} == {"COMPLETED"}
+    assert len({tuple(r["document_ids"]) for r in final_receipts}) == 1  # type: ignore[arg-type]
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM integration_message_claims WHERE connection_id = :c",
+            {"c": connection_id},
+        )
+        == 1
+    )
+
+
+async def test_worker_crash_after_claim_resumes_without_duplicate(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    from apps.worker.integration_tasks import process_message
+    from backend.domain.integrations.events import ProviderUnavailable
+    from backend.infrastructure.integrations.gmail.client import gmail_adapter
+
+    api, _settings, connection_id = gmail_api
+    assert (await _notify(api, connection_id, "msg-1", "evt-crash")).status_code == 202
+
+    real_adapter = gmail_adapter("http://localhost:3001")
+    attempts = {"n": 0}
+    lock = threading.Lock()
+
+    class FlakyAdapter:
+        def fetch_message(self, message_id: str):  # type: ignore[no-untyped-def]
+            return real_adapter.fetch_message(message_id)
+
+        def fetch_attachment(self, mid: str, aid: str) -> bytes:
+            with lock:
+                attempts["n"] += 1
+                first = attempts["n"] == 1
+            if first:
+                raise ProviderUnavailable("transient download failure", status=503)
+            return real_adapter.fetch_attachment(mid, aid)
+
+        def list_history_since(self, cursor: object) -> object:
+            return real_adapter.list_history_since(cursor)  # type: ignore[arg-type]
+
+        def renew_subscription(self, mailbox: str):  # type: ignore[no-untyped-def]
+            return real_adapter.renew_subscription(mailbox)
+
+    monkeypatch.setattr(
+        "apps.worker.integration_tasks._adapter_for",
+        lambda provider, settings: FlakyAdapter(),
+    )
+
+    receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    event = _event_for(receipts[0], connection_id, "msg-1")
+
+    result = process_message.apply(args=[event]).get(timeout=30)
+
+    assert result["processed"] is True
+    assert attempts["n"] >= 2  # retried after the crash
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 1
+    )
+    final = _receipts_for(test_database_url, connection_id, "msg-1")
+    assert final[0]["status"] == "COMPLETED"
+
+
+async def test_other_tenants_connection_cannot_ingest_into_this_tenant(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    seeded_tenants: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    api, _settings, _connection_id = gmail_api
+
+    # A second firm connection: same Gmail message id, different tenant.
+    engine = create_engine(test_database_url)
+    other_connection = str(uuid.uuid4())
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO integration_connections "
+                "(id, tenant_id, provider, external_mailbox_id, status, history_cursor, "
+                " webhook_secret_hash) VALUES (:id, :t, 'GMAIL', :mb, 'ACTIVE', '1000', :hash)"
+            ),
+            {
+                "id": other_connection,
+                "t": seeded_tenants["tenant_b"],
+                "mb": f"me-{uuid.uuid4().hex[:8]}",
+                "hash": hashlib.sha256(SECRET.encode()).hexdigest(),
+            },
+        )
+    engine.dispose()
+
+    assert (await _notify(api, other_connection, "msg-1", "evt-other-tenant")).status_code == 202
+    _relay(test_database_url)
+
+    # Sender billing@acme.example resolves only in the first tenant.
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_tenants["tenant_b"]},
+        )
+        == 0
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT status FROM integration_events WHERE connection_id = :c",
+            {"c": other_connection},
+        )
+        == "FAILED"
+    )
