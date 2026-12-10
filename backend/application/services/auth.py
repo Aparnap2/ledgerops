@@ -158,7 +158,7 @@ async def refresh(
         await session.execute(  # type: ignore[attr-defined]
             text(
                 "SELECT id, session_id, user_id, expires_at, used_at, revoked_at, "
-                "session_revoked_at FROM app_refresh_lookup(:token_hash)"
+                "session_revoked_at, tenant_id FROM app_refresh_lookup(:token_hash)"
             ),
             {"token_hash": token_hash},
         )
@@ -238,7 +238,7 @@ async def refresh(
         settings,
         user_id=row.user_id,
         session_id=row.session_id,
-        tenant_id=None,
+        tenant_id=row.tenant_id,
         role=None,
         now=rotated_at,
     )

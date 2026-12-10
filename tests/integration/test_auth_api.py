@@ -247,3 +247,19 @@ async def test_allowed_origin_is_accepted(api: AsyncClient, seeded_user: dict[st
     assert allowed.status_code == 200, allowed.text
     assert allowed.headers["access-control-allow-origin"] == "http://localhost:3000"
     assert allowed.headers["access-control-allow-credentials"] == "true"
+
+
+async def test_refresh_preserves_the_selected_tenant(
+    api: AsyncClient, seeded_user: dict[str, str]
+) -> None:
+    from backend.application.security.tokens import decode_access_token
+
+    await _login(api, seeded_user)
+    selected = await api.post("/api/auth/tenant", json={"tenant_id": seeded_user["tenant"]})
+    assert selected.status_code == 200, selected.text
+
+    refreshed = await api.post("/api/auth/refresh")
+    assert refreshed.status_code == 200, refreshed.text
+
+    claims = decode_access_token(get_settings(), cookie_value(refreshed, "lo_access"))
+    assert claims["tid"] == seeded_user["tenant"]

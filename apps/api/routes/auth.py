@@ -181,6 +181,13 @@ async def select_tenant(
         # member: membership is not disclosed.
         raise AppError("TENANT_FORBIDDEN", "You do not have access to that firm.", status_code=403)
 
+    # Record the selection on the session so refreshed access tokens keep the
+    # firm context. Membership itself is still re-resolved per request.
+    await session.execute(
+        text("UPDATE auth_sessions SET tenant_id = :tenant_id WHERE id = :session_id"),
+        {"tenant_id": str(selected.id), "session_id": str(principal.session_id)},
+    )
+
     access_token, access_expires_at = create_access_token(
         settings,
         user_id=principal.user_id,
