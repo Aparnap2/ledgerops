@@ -413,12 +413,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** 5 concurrent reprocess calls → one active job; failed→RECEIVED transition only for FAILED.
 - **Phase:** INTEGRATION · **Deps:** T-1.3,T-1.4
 
-### T-1.7 — Document inbox API — ⏳ TODO ← NEXT
+### T-1.7 — Document inbox API — ✅ DONE
 - **Scope:** list with filters (client, status, type, date, assignee), cursor pagination, detail bundle (document+versions+latest run), versions endpoint, authorized download.
 - **Accept:** filters/pagination contract tests; cross-tenant list returns empty; download requires permission and is short-lived.
 - **Phase:** CONTRACT · **Deps:** T-1.3
 
-### T-1.8 — Document inbox + upload UI — ⏳ TODO
+### T-1.8 — Document inbox + upload UI — ⏳ TODO ← NEXT
 - **Scope:** inbox table, upload dialog, status chips, detail skeleton.
 - **Accept:** Playwright: upload PDF → row appears with RECEIVED; validation error rendered inline.
 - **Phase:** E2E · **Deps:** T-1.7,T-0.10

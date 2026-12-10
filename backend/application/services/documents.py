@@ -557,3 +557,178 @@ async def reprocess_document(
         previous_status=current.value,
     )
     return {"document": record, "run_id": run_id, "run_status": "QUEUED"}
+
+
+VERSION_COLUMNS = "id, version_number, sha256, created_at, created_by"
+RUN_COLUMNS = (
+    "id, document_version_id, status, correlation_id, error_type, error_message, "
+    "created_at, started_at, finished_at"
+)
+
+
+def _version_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "version_number": row["version_number"],
+        "sha256": row["sha256"],
+        "created_at": row["created_at"],
+        "created_by": row["created_by"],
+    }
+
+
+def _run_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "document_version_id": row["document_version_id"],
+        "status": row["status"],
+        "correlation_id": row["correlation_id"],
+        "error_type": row["error_type"],
+        "error_message": row["error_message"],
+        "created_at": row["created_at"],
+        "started_at": row["started_at"],
+        "finished_at": row["finished_at"],
+    }
+
+
+async def list_documents(
+    session: object,
+    *,
+    tenant_id: uuid.UUID,
+    limit: int,
+    cursor: str | None,
+    client_id: uuid.UUID | None = None,
+    status: str | None = None,
+    document_type: str | None = None,
+    received_from: Any = None,
+    received_to: Any = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    from backend.application.pagination import clamp_limit, decode_cursor, encode_cursor
+    from backend.application.services.document_states import DocumentStatus
+
+    if status is not None:
+        try:
+            DocumentStatus(status)
+        except ValueError as exc:
+            raise AppError(
+                "VALIDATION_ERROR", f"Unknown document status: {status}", status_code=422
+            ) from exc
+
+    size = clamp_limit(limit)
+    sql = f"SELECT {DOCUMENT_COLUMNS} FROM documents WHERE tenant_id = :t"  # noqa: S608 - constant column list
+    params: dict[str, Any] = {"t": str(tenant_id), "limit": size + 1}
+    if client_id is not None:
+        sql += " AND client_id = :client_id"
+        params["client_id"] = str(client_id)
+    if status is not None:
+        sql += " AND status = :status"
+        params["status"] = status
+    if document_type is not None:
+        sql += " AND document_type = :dtype"
+        params["dtype"] = document_type
+    if received_from is not None:
+        sql += " AND received_at >= :rfrom"
+        params["rfrom"] = received_from
+    if received_to is not None:
+        sql += " AND received_at <= :rto"
+        params["rto"] = received_to
+    if cursor:
+        cursor_at, cursor_id = decode_cursor(cursor)
+        sql += " AND (received_at, id) < (:cursor_at, :cursor_id)"
+        params["cursor_at"] = cursor_at
+        params["cursor_id"] = str(cursor_id)
+    sql += " ORDER BY received_at DESC, id DESC LIMIT :limit"
+    rows = (await session.execute(text(sql), params)).mappings().all()  # type: ignore[attr-defined]
+
+    has_more = len(rows) > size
+    page = rows[:size]
+    items = [_document_dict(row) for row in page]
+    next_cursor = (
+        encode_cursor(page[-1]["received_at"], page[-1]["id"]) if has_more and page else None
+    )
+    return items, next_cursor
+
+
+async def get_document_row(
+    session: object, *, tenant_id: uuid.UUID, document_id: uuid.UUID
+) -> dict[str, Any]:
+    row = (
+        (
+            await session.execute(  # type: ignore[attr-defined]
+                text(f"SELECT {DOCUMENT_COLUMNS} FROM documents WHERE tenant_id = :t AND id = :d"),  # noqa: S608 - constant column list
+                {"t": str(tenant_id), "d": str(document_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise AppError("NOT_FOUND", "Document not found.", status_code=404)
+    return _document_dict(row)
+
+
+async def list_versions(
+    session: object, *, tenant_id: uuid.UUID, document_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    await get_document_row(session, tenant_id=tenant_id, document_id=document_id)
+    rows = (
+        (
+            await session.execute(  # type: ignore[attr-defined]
+                text(
+                    f"SELECT {VERSION_COLUMNS} FROM document_versions "  # noqa: S608 - constant column list
+                    "WHERE tenant_id = :t AND document_id = :d ORDER BY version_number"
+                ),
+                {"t": str(tenant_id), "d": str(document_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [_version_dict(row) for row in rows]
+
+
+async def get_document_bundle(
+    session: object, *, tenant_id: uuid.UUID, document_id: uuid.UUID
+) -> dict[str, Any]:
+    document = await get_document_row(session, tenant_id=tenant_id, document_id=document_id)
+    versions = await list_versions(session, tenant_id=tenant_id, document_id=document_id)
+    run = (
+        (
+            await session.execute(  # type: ignore[attr-defined]
+                text(
+                    f"SELECT {RUN_COLUMNS} FROM processing_runs "  # noqa: S608 - constant column list
+                    "WHERE tenant_id = :t AND document_id = :d "
+                    "ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"t": str(tenant_id), "d": str(document_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    return {
+        **document,
+        "versions": versions,
+        "latest_run": _run_dict(run) if run is not None else None,
+    }
+
+
+async def get_storage_key(
+    session: object, *, tenant_id: uuid.UUID, document_id: uuid.UUID
+) -> tuple[str, str, str]:
+    """(storage_key, mime_type, original_filename) for an authorized download."""
+    row = (
+        (
+            await session.execute(  # type: ignore[attr-defined]
+                text(
+                    "SELECT storage_key, mime_type, original_filename FROM documents "
+                    "WHERE tenant_id = :t AND id = :d"
+                ),
+                {"t": str(tenant_id), "d": str(document_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise AppError("NOT_FOUND", "Document not found.", status_code=404)
+    return str(row["storage_key"]), str(row["mime_type"]), str(row["original_filename"])
