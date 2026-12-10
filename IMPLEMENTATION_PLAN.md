@@ -61,7 +61,7 @@ provider, no mandatory paid infrastructure.
 - [x] T-1.6 Safe reprocessing (migration 0012) — `e14d44c`
 - [x] T-1.7 Document inbox API — `8687edf`
 - [x] T-1.8 Inbox + upload UI — `0a202e3`
-- [x] T-1.9 Integration contract + Mockoon evidence (migration 0013) — `pending`
+- [x] T-1.9 Integration contract + Mockoon evidence (migration 0013) — `d5140d9`
 - [ ] M1 (T-1.1…T-1.9) → **Gate B** — evidence complete, awaiting founder review
 - [ ] M2 (T-2.1…T-2.7) → IC-2
 - [ ] M3 (T-3.1…T-3.6) → **Gate C**
