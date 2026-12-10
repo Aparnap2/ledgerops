@@ -15,7 +15,14 @@ def get_redis() -> Redis:
 
 
 async def check_redis() -> None:
-    await get_redis().ping()
+    # Ephemeral client per probe: the shared client is bound to the event
+    # loop that created it, which breaks probes under TestClient/anyio loops
+    # (and after loop restarts). Readiness checks are infrequent.
+    client = Redis.from_url(get_settings().redis_url)
+    try:
+        await client.ping()
+    finally:
+        await client.aclose()
 
 
 async def close_redis() -> None:

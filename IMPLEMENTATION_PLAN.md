@@ -20,7 +20,7 @@ One task per Ralph iteration. No commit on red.
 - Remaining: 39
 - Current milestone: M0 — Foundation
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
-- **Scope: all 48 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
+- **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
 - Parallelism: only across independent workstreams after contracts are frozen.
 
@@ -51,7 +51,7 @@ provider, no mandatory paid infrastructure.
 - [x] T-0.8 Idempotency service — `ecf17d0`
 - [x] T-0.9 Clients/memberships API — `831ff91`
 - [x] T-0.10 Web shell + auth + clients UI — `pending`
-- [ ] T-0.11 Foundation observability ← NEXT
+- [x] T-0.11 Foundation observability — `pending`
 - [ ] **Gate A** — IC-0: RLS + RBAC + audit proven
 - [ ] M1 (T-1.1…T-1.9) → **Gate B**
 - [ ] M2 (T-2.1…T-2.7) → IC-2
@@ -246,11 +246,11 @@ Any task not on this path may slip without moving a gate.
 - [x] Keys are scoped by (tenant, key); concurrent duplicates are safe.
 
 **Observability (Stage 1, T-0.11)**
-- [ ] Structured JSON logs carry request/correlation ids and trace/span ids; no secrets/tokens in logs.
-- [ ] OpenTelemetry spans created for API requests; trace context propagates API → Celery task headers.
-- [ ] `/metrics` exposes Prometheus series for HTTP rate/latency/errors with service/environment labels; DB pool gauges present.
-- [ ] `/health` (liveness) and `/ready` (DB+Redis) semantics tested, incl. dependency failure.
-- [ ] Worker task lifecycle (start/success/failure/retry) logged structured with task id.
+- [x] Structured JSON logs carry request/correlation ids and trace/span ids; no secrets/tokens in logs.
+- [x] OpenTelemetry spans created for API requests; trace context propagates API → Celery task headers.
+- [x] `/metrics` exposes Prometheus series for HTTP rate/latency/errors with service/environment labels; DB pool gauges present.
+- [x] `/health` (liveness) and `/ready` (DB+Redis) semantics tested, incl. dependency failure.
+- [x] Worker task lifecycle (start/success/failure/retry) logged structured with task id.
 
 ### Integration checkpoints (before each gate)
 
@@ -373,7 +373,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Phase:** E2E · **Deps:** T-0.9
 - **Result:** typed client from generated OpenAPI types, single-flight refresh with one retry, server-side client search (`q`), tenant preserved across refresh (migration 0008); 22 web unit tests; Playwright 6/6 on a production server (dev-mode Fast Refresh drops cold-route navigations, so E2E runs `pnpm build && pnpm start`).
 
-### T-0.11 — Foundation observability (Stage 1) — ⏳ TODO ← NEXT
+### T-0.11 — Foundation observability (Stage 1) — ✅ DONE
 - **Added (2026-12-10, observability audit):** brought forward from T-6.3 — foundational instrumentation must exist before documents flow, not in M6. Stage 2 (dashboards, alerting, queue lag/DLQ, per-document cost, runbooks, kill switch) stays in T-6.3.
 - **Scope:** OpenTelemetry SDK + FastAPI instrumentation (vendor-neutral, OTLP endpoint via env, off by default); trace context propagation through Celery task headers + worker task lifecycle structured logs; Prometheus `/metrics` (HTTP rate/latency/errors, service/environment labels, DB pool gauges); trace_id/span_id in structlog output; sensitive-data redaction tests.
 - **Accept:** automated tests prove spans are created for API requests, traceparent propagates API→Celery task, `/metrics` exposes labelled series, logs carry trace IDs without secrets; existing `/health`/`/ready` behaviour unchanged.

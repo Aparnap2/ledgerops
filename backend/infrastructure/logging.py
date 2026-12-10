@@ -6,6 +6,7 @@ from collections.abc import MutableMapping
 from typing import Any, cast
 
 import structlog
+from opentelemetry import trace as otel_trace
 
 from backend.infrastructure.config import Settings
 
@@ -38,6 +39,17 @@ def redact_processor(
     return cast(MutableMapping[str, Any], redact_value(dict(event_dict)))
 
 
+def trace_context_processor(
+    _logger: Any, _method_name: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Attach trace_id/span_id of the current span (omitted when not sampled)."""
+    span_context = otel_trace.get_current_span().get_span_context()
+    if span_context.is_valid:
+        event_dict["trace_id"] = format(span_context.trace_id, "032x")
+        event_dict["span_id"] = format(span_context.span_id, "016x")
+    return event_dict
+
+
 def configure_logging(settings: Settings) -> None:
     level = getattr(logging, settings.log_level.upper(), logging.INFO)
 
@@ -51,6 +63,7 @@ def configure_logging(settings: Settings) -> None:
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
+            trace_context_processor,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso", utc=True),
             structlog.processors.StackInfoRenderer(),

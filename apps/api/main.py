@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from apps.api.errors import register_error_handlers
 from apps.api.middleware.csrf import OriginGuardMiddleware
@@ -18,6 +18,12 @@ from backend.infrastructure.cache import check_redis, close_redis
 from backend.infrastructure.config import Settings, get_settings
 from backend.infrastructure.database.engine import check_database, dispose_engine
 from backend.infrastructure.logging import configure_logging
+from backend.infrastructure.observability import (
+    MetricsMiddleware,
+    render_metrics,
+    setup_metrics,
+    setup_tracing,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -32,6 +38,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings or get_settings()
     configure_logging(resolved)
+    setup_tracing(resolved)
+    setup_metrics(resolved)
 
     app = FastAPI(
         title="LedgerOps API",
@@ -53,10 +61,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["x-request-id", "x-correlation-id"],
     )
     app.add_middleware(OriginGuardMiddleware, allowed_origins=[resolved.web_origin])
+    app.add_middleware(MetricsMiddleware)
     app.add_middleware(RequestContextMiddleware)
 
     register_error_handlers(app)
     app.include_router(auth_router)
+
+    @app.get("/metrics", include_in_schema=False, tags=["ops"])
+    async def metrics() -> Response:
+        body, content_type = render_metrics()
+        return Response(content=body, media_type=content_type)
+
     app.include_router(clients_router)
     app.include_router(members_router)
 
@@ -93,6 +108,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=200 if healthy else 503,
             content={"status": "ok" if healthy else "unavailable", "checks": checks},
         )
+
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+    FastAPIInstrumentor.instrument_app(app)
 
     return app
 

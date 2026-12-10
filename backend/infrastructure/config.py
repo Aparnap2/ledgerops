@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     s3_bucket: str = "ledgerops-documents"
     s3_region: str = "us-east-1"
 
+    service_name: str = "ledgerops-api"
+    service_version: str = "0.1.0"
+    otel_traces_exporter: str = "none"  # none | console | otlp
+    otel_exporter_otlp_endpoint: str | None = None
+
     web_origin: str = "http://localhost:3000"
     cookie_secure: bool = False
     cookie_domain: str | None = None
