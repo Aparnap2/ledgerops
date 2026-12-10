@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     )
     redis_url: str = "redis://localhost:6381/0"
 
+    app_database_user: str = "ledgerops_app"
+    app_database_password: SecretStr = SecretStr("ledgerops_app_local_dev")
+
     s3_endpoint_url: str = "http://localhost:9002"
     s3_access_key_id: str = "ledgerops"
     s3_secret_access_key: SecretStr = SecretStr("ledgerops_local_dev")

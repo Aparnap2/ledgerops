@@ -21,6 +21,8 @@ Everything runs locally. No paid services and no external AI API are required.
 cp .env.example .env
 make up          # postgres:5434, redis:6381, object store:9002 (console 9003)
 make install     # uv sync + pnpm install
+make db-migrate  # apply alembic migrations
+make db-roles    # activate the least-privilege app role
 make gates       # typecheck + lint + unit tests
 ```
 

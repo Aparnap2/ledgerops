@@ -5,7 +5,7 @@ from alembic import command
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
-from tests.integration.conftest import _alembic_config
+from tests.support import alembic_config
 
 pytestmark = pytest.mark.integration
 
@@ -60,7 +60,7 @@ def test_composite_fk_blocks_cross_tenant_period(db_connection: object) -> None:
 
 
 def test_migration_upgrades_and_downgrades_cleanly(roundtrip_database: URL) -> None:
-    config = _alembic_config(roundtrip_database)
+    config = alembic_config(roundtrip_database)
 
     command.upgrade(config, "head")
     engine = create_engine(roundtrip_database)

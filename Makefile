@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help install format format-check lint typecheck test test-integration gates up down ps hooks
+.PHONY: help install format format-check lint typecheck test test-integration gates db-migrate db-roles up down ps hooks
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-18s %s\n", $$1, $$2}'
@@ -34,6 +34,12 @@ test-integration: ## Run integration and security tests (requires docker service
 
 gates: ## Run the full local gate sequence
 	./scripts/gates.sh
+
+db-migrate: ## Apply database migrations
+	uv run alembic upgrade head
+
+db-roles: ## Activate the application database role
+	uv run python -m scripts.bootstrap_roles
 
 up: ## Start local postgres, redis and minio
 	docker compose up -d --wait
