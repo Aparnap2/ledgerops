@@ -81,3 +81,4 @@ def process_intake(event: dict[str, Any]) -> dict[str, Any]:
 
 
 register_route("document.uploaded", "ledgerops.documents.process_intake")
+register_route("document.reprocess_requested", "ledgerops.documents.process_intake")

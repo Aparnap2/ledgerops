@@ -408,12 +408,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** consumer processed twice → one effect; publisher crash → event still delivered after restart.
 - **Phase:** INTEGRATION · **Deps:** T-1.4
 
-### T-1.6 — Safe reprocess — ⏳ TODO ← NEXT
+### T-1.6 — Safe reprocess — ✅ DONE
 - **Scope:** `POST /documents/{id}/reprocess`: authorizes, supersedes prior run, resets status via state machine, enqueues one job, no duplicate open exceptions.
 - **Accept:** 5 concurrent reprocess calls → one active job; failed→RECEIVED transition only for FAILED.
 - **Phase:** INTEGRATION · **Deps:** T-1.3,T-1.4
 
-### T-1.7 — Document inbox API — ⏳ TODO
+### T-1.7 — Document inbox API — ⏳ TODO ← NEXT
 - **Scope:** list with filters (client, status, type, date, assignee), cursor pagination, detail bundle (document+versions+latest run), versions endpoint, authorized download.
 - **Accept:** filters/pagination contract tests; cross-tenant list returns empty; download requires permission and is short-lived.
 - **Phase:** CONTRACT · **Deps:** T-1.3

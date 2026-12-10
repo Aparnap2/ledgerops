@@ -328,18 +328,36 @@ async def upload_document(
                 .mappings()
                 .one()
             )
+            version_id = (
+                await session.execute(  # type: ignore[attr-defined]
+                    text(
+                        "INSERT INTO document_versions "
+                        "(tenant_id, document_id, version_number, storage_key, sha256, created_by) "
+                        "VALUES (:t, :d, 1, :key, :sha, :actor) RETURNING id"
+                    ),
+                    {
+                        "t": str(tenant_id),
+                        "d": str(document_id),
+                        "key": final_key,
+                        "sha": stored.sha256,
+                        "actor": str(actor_id),
+                    },
+                )
+            ).scalar_one()
+            bindings = structlog.contextvars.get_contextvars()
             await session.execute(  # type: ignore[attr-defined]
                 text(
-                    "INSERT INTO document_versions "
-                    "(tenant_id, document_id, version_number, storage_key, sha256, created_by) "
-                    "VALUES (:t, :d, 1, :key, :sha, :actor)"
+                    "INSERT INTO processing_runs "
+                    "(tenant_id, document_id, document_version_id, status, correlation_id) "
+                    "VALUES (:t, :d, :v, 'QUEUED', :corr)"
                 ),
                 {
                     "t": str(tenant_id),
                     "d": str(document_id),
-                    "key": final_key,
-                    "sha": stored.sha256,
-                    "actor": str(actor_id),
+                    "v": str(version_id),
+                    "corr": bindings.get("correlation_id")
+                    if isinstance(bindings.get("correlation_id"), str)
+                    else None,
                 },
             )
             record = _document_dict(row)
@@ -404,3 +422,138 @@ async def upload_document(
                     await storage.delete(staging_key)
             except Exception:
                 logger.exception("document.staging_cleanup_failed", key=staging_key)
+
+
+async def reprocess_document(
+    session: object,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    document_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Reset a FAILED document to RECEIVED with a fresh QUEUED run.
+
+    The document row is locked FOR UPDATE, so concurrent reprocess calls
+    serialise: the first resets and commits, the rest re-read RECEIVED and
+    fail the state-machine check. The partial unique index on
+    processing_runs is the backstop for one-active-run.
+    """
+    from backend.application.services.document_states import (
+        DocumentStatus,
+        assert_transition,
+    )
+
+    row = (
+        (
+            await session.execute(  # type: ignore[attr-defined]
+                text(
+                    f"SELECT {DOCUMENT_COLUMNS} FROM documents WHERE tenant_id = :t AND id = :d FOR UPDATE"  # noqa: S608 - constant column list
+                ),
+                {"t": str(tenant_id), "d": str(document_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise AppError("NOT_FOUND", "Document not found.", status_code=404)
+
+    try:
+        current = DocumentStatus(row["status"])
+    except ValueError as exc:
+        raise AppError(
+            "INVALID_TRANSITION",
+            f"Document has unknown status {row['status']!r}.",
+            status_code=409,
+        ) from exc
+    assert_transition(current, DocumentStatus.RECEIVED)
+
+    version = (
+        await session.execute(  # type: ignore[attr-defined]
+            text(
+                "SELECT id FROM document_versions WHERE tenant_id = :t AND document_id = :d "
+                "ORDER BY version_number DESC LIMIT 1"
+            ),
+            {"t": str(tenant_id), "d": str(document_id)},
+        )
+    ).first()
+    if version is None:
+        raise AppError(
+            "DOCUMENT_INCOMPLETE", "Document has no uploaded version to reprocess.", status_code=409
+        )
+
+    await session.execute(  # type: ignore[attr-defined]
+        text(
+            "UPDATE processing_runs SET status = 'SUPERSEDED', updated_at = now() "
+            "WHERE tenant_id = :t AND document_id = :d AND status IN ('QUEUED', 'RUNNING')"
+        ),
+        {"t": str(tenant_id), "d": str(document_id)},
+    )
+
+    bindings = structlog.contextvars.get_contextvars()
+    correlation_id = bindings.get("correlation_id")
+    run_id = (
+        await session.execute(  # type: ignore[attr-defined]
+            text(
+                "INSERT INTO processing_runs "
+                "(tenant_id, document_id, document_version_id, status, correlation_id) "
+                "VALUES (:t, :d, :v, 'QUEUED', :corr) RETURNING id"
+            ),
+            {
+                "t": str(tenant_id),
+                "d": str(document_id),
+                "v": str(version.id),
+                "corr": correlation_id if isinstance(correlation_id, str) else None,
+            },
+        )
+    ).scalar_one()
+
+    updated = (
+        (
+            await session.execute(  # type: ignore[attr-defined]
+                text(
+                    f"UPDATE documents SET status = 'RECEIVED', updated_at = now() "  # noqa: S608 - constant column list
+                    f"WHERE tenant_id = :t AND id = :d RETURNING {DOCUMENT_COLUMNS}"
+                ),
+                {"t": str(tenant_id), "d": str(document_id)},
+            )
+        )
+        .mappings()
+        .one()
+    )
+    record = _document_dict(updated)
+
+    await audit.record(
+        session,
+        tenant_id=tenant_id,
+        actor_type="USER",
+        actor_id=actor_id,
+        action="document.reprocess_requested",
+        resource_type="document",
+        resource_id=document_id,
+        before={"status": current.value},
+        after={"status": "RECEIVED", "run_id": str(run_id)},
+    )
+    await outbox.enqueue(
+        session,
+        tenant_id=tenant_id,
+        aggregate_type="document",
+        aggregate_id=document_id,
+        event_type="document.reprocess_requested",
+        payload={
+            "document_id": str(document_id),
+            "run_id": str(run_id),
+            "client_id": str(record["client_id"]) if record["client_id"] else None,
+            "sha256": record["sha256"],
+            "status": "RECEIVED",
+        },
+    )
+    await session.commit()  # type: ignore[attr-defined]
+    logger.info(
+        "document.reprocess_requested",
+        tenant_id=str(tenant_id),
+        document_id=str(document_id),
+        run_id=str(run_id),
+        previous_status=current.value,
+    )
+    return {"document": record, "run_id": run_id, "run_status": "QUEUED"}

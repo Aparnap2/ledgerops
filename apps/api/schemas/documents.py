@@ -21,3 +21,9 @@ class DocumentOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     duplicate: bool = False
+
+
+class ReprocessOut(BaseModel):
+    document: DocumentOut
+    run_id: uuid.UUID
+    run_status: str

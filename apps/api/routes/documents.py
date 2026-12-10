@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from apps.api.auth.dependencies import DbSession, SettingsDep, TenantContext, require
-from apps.api.schemas.documents import DocumentOut
+from apps.api.schemas.documents import DocumentOut, ReprocessOut
 from backend.application.policies import Permission
 from backend.application.services import documents as document_service
 from backend.application.services.scanning import MalwareScanner, NoOpMalwareScanner
@@ -71,3 +71,22 @@ async def upload_document(
         return JSONResponse(status_code=outcome.replay.status_code, content=outcome.replay.body)
     out = DocumentOut.model_validate(outcome.record)
     return JSONResponse(status_code=outcome.status_code, content=out.model_dump(mode="json"))
+
+
+@router.post("/{document_id}/reprocess", response_model=ReprocessOut, status_code=201)
+async def reprocess_document(
+    document_id: uuid.UUID,
+    session: DbSession,
+    context: UploadDocuments,
+) -> ReprocessOut:
+    result = await document_service.reprocess_document(
+        session,
+        tenant_id=context.tenant_id,
+        actor_id=context.user_id,
+        document_id=document_id,
+    )
+    return ReprocessOut(
+        document=DocumentOut.model_validate(result["document"]),
+        run_id=result["run_id"],
+        run_status=result["run_status"],
+    )
