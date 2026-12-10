@@ -45,9 +45,21 @@ _active_spans: dict[str, tuple[Span, Any]] = {}
 
 
 class TracedTask(Task):  # type: ignore[misc]  # celery ships no stubs
-    """Base task that stamps W3C trace-context onto outgoing task headers."""
+    """Base task: trace/correlation headers out, bounded retries, DLQ on exhaustion."""
 
     abstract = True
+
+    # Retry policy (T-1.4): 3 retries with exponential backoff + jitter.
+    # The failure handler dead-letters only after the final attempt.
+    autoretry_for = (Exception,)
+    max_retries = 3
+    retry_backoff = True
+    retry_backoff_max = 60
+    retry_jitter = True
+    acks_late = True
+    reject_on_worker_lost = True
+    soft_time_limit = 300
+    time_limit = 360
 
     def apply_async(
         self,
@@ -60,7 +72,15 @@ class TracedTask(Task):  # type: ignore[misc]  # celery ships no stubs
         shadow: Any = None,
         **options: Any,
     ) -> Any:
-        options["headers"] = inject_headers(options.get("headers") or {})
+        headers = inject_headers(options.get("headers") or {})
+        correlation_id = structlog.contextvars.get_contextvars().get("correlation_id")
+        if isinstance(correlation_id, str) and correlation_id:
+            headers.setdefault("x-correlation-id", correlation_id)
+        task_kwargs = kwargs if isinstance(kwargs, dict) else {}
+        tenant_id = task_kwargs.get("tenant_id")
+        if tenant_id is not None:
+            headers.setdefault("x-tenant-id", str(tenant_id))
+        options["headers"] = headers
         return super().apply_async(
             args=args,
             kwargs=kwargs,
@@ -84,6 +104,11 @@ def _make_app() -> Celery:
     celery_app.conf.update(
         task_default_queue="ledgerops",
         task_track_started=True,
+        task_acks_late=True,
+        task_reject_on_worker_lost=True,
+        worker_prefetch_multiplier=1,
+        task_soft_time_limit=300,
+        task_time_limit=360,
         broker_connection_retry_on_startup=True,
         task_acks_on_failure_or_timeout=False,
     )
@@ -117,10 +142,14 @@ def _on_task_prerun(
         span.set_attribute("messaging.task.id", task_id)
         token = context_api.attach(trace.set_span_in_context(span))
         _active_spans[task_id] = (span, token)
-        structlog.contextvars.bind_contextvars(
-            trace_id=format(span.get_span_context().trace_id, "032x"),
-            span_id=format(span.get_span_context().span_id, "016x"),
-        )
+        bindings: dict[str, str] = {
+            "trace_id": format(span.get_span_context().trace_id, "032x"),
+            "span_id": format(span.get_span_context().span_id, "016x"),
+        }
+        header_correlation = headers.get("x-correlation-id") if isinstance(headers, dict) else None
+        if isinstance(header_correlation, str) and header_correlation:
+            bindings["correlation_id"] = header_correlation
+        structlog.contextvars.bind_contextvars(**bindings)
     logger.info(
         "celery.task.started",
         task_name=getattr(task, "name", None),
@@ -158,18 +187,52 @@ def _on_task_failure(
     task_id: str | None = None,
     task: Any = None,
     exception: BaseException | None = None,
+    args: Any = None,
+    kwargs: Any = None,
     **_kw: Any,
 ) -> None:
+    # task_failure passes the task as `sender`, not as a `task` kwarg.
+    task_obj = task if task is not None else sender
+    if task_id is None and task_obj is not None:
+        task_id = getattr(getattr(task_obj, "request", None), "id", None)
     if task_id and task_id in _active_spans and exception is not None:
         span = _active_spans[task_id][0]
         span.record_exception(exception)
         span.set_status(Status(StatusCode.ERROR, str(exception)))
     logger.error(
         "celery.task.failed",
-        task_name=getattr(task, "name", None),
+        task_name=getattr(task_obj, "name", None),
         task_id=task_id,
         exception_type=type(exception).__name__ if exception else None,
         exc_info=exception is not None,
+    )
+
+    # Dead-letter only once retries are exhausted (not per-attempt failures).
+    task = task_obj
+    request = getattr(task, "request", None)
+    retries = int(getattr(request, "retries", 0) or 0)
+    max_retries = int(getattr(task, "max_retries", 3) or 0)
+    if retries < max_retries:
+        return
+    from apps.worker.dlq import record_dead_letter
+
+    headers = getattr(request, "headers", None) or {}
+    task_kwargs = kwargs if isinstance(kwargs, dict) else {}
+    tenant_id = headers.get("x-tenant-id") or task_kwargs.get("tenant_id")
+    trace_id: str | None = None
+    if task_id and task_id in _active_spans:
+        trace_id = format(_active_spans[task_id][0].get_span_context().trace_id, "032x")
+    record_dead_letter(
+        tenant_id=str(tenant_id) if tenant_id is not None else None,
+        task_name=str(getattr(task, "name", "unknown")),
+        celery_task_id=str(task_id or ""),
+        correlation_id=headers.get("x-correlation-id")
+        or structlog.contextvars.get_contextvars().get("correlation_id"),
+        trace_id=trace_id,
+        args=args if args is not None else getattr(request, "args", None),
+        kwargs=task_kwargs or getattr(request, "kwargs", None),
+        exception=exception,
+        attempts=retries + 1,
     )
 
 
@@ -181,10 +244,11 @@ def _on_task_retry(
     request: Any = None,
     **_kw: Any,
 ) -> None:
+    task_obj = task if task is not None else sender
     logger.warning(
         "celery.task.retry",
-        task_name=getattr(task, "name", None),
-        task_id=task_id,
+        task_name=getattr(task_obj, "name", None),
+        task_id=task_id or getattr(request, "id", None),
         retries=getattr(request, "retries", None),
     )
 
