@@ -14,7 +14,7 @@ from sqlalchemy.engine import URL, Engine, make_url
 
 from apps.api.main import create_app
 from backend.application.security.passwords import hash_password
-from backend.infrastructure.config import get_settings
+from backend.infrastructure.config import Settings, get_settings
 from backend.infrastructure.database.engine import configure_engine, dispose_engine
 from tests.support import (
     TEST_DB,
@@ -122,6 +122,10 @@ def seeded_tenants(migrated_database: Config, test_database_url: URL) -> Iterato
     yield ids
     with engine.begin() as conn:
         conn.execute(
+            text("DELETE FROM audit_events WHERE tenant_id = ANY(:ids)"),
+            {"ids": [ids["tenant_a"], ids["tenant_b"]]},
+        )
+        conn.execute(
             text("DELETE FROM clients WHERE id = ANY(:ids)"),
             {"ids": [ids["client_a"], ids["client_b"]]},
         )
@@ -181,11 +185,27 @@ def seeded_user(migrated_database: Config, test_database_url: URL) -> Iterator[d
         )
     yield ids
     with engine.begin() as conn:
+        conn.execute(text("DELETE FROM audit_events WHERE tenant_id = :t"), {"t": ids["tenant"]})
         conn.execute(text("DELETE FROM clients WHERE id = :id"), {"id": ids["client"]})
         conn.execute(text("DELETE FROM memberships WHERE tenant_id = :t"), {"t": ids["tenant"]})
         conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": ids["user"]})
         conn.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": ids["tenant"]})
     engine.dispose()
+
+
+@pytest.fixture()
+async def app_settings(test_database_url: URL) -> AsyncIterator[Settings]:
+    """Settings pointed at the test database through the application role."""
+    resolved = get_settings().model_copy(
+        update={
+            "database_url": app_async_url(test_database_url).render_as_string(hide_password=False)
+        }
+    )
+    configure_engine(resolved.database_url)
+    try:
+        yield resolved
+    finally:
+        await dispose_engine()
 
 
 @pytest.fixture()
@@ -210,6 +230,7 @@ async def api_client(test_database_url: URL) -> AsyncIterator[AsyncClient]:
 
 __all__ = [
     "api_client",
+    "app_settings",
     "db_connection",
     "migrated_database",
     "seeded_tenants",

@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 48
-- Completed: 4
-- Remaining: 44
+- Completed: 7
+- Remaining: 41
 - Current milestone: M0 — Foundation
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 48 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -45,10 +45,10 @@ provider, no mandatory paid infrastructure.
 - [x] T-0.3 DB core + M0 migration — `5e65a8d`
 - [x] T-0.4 RLS + app role — `db1dcbe`
 - [ ] Gate A security checklist (see above)
-- [ ] T-0.5 Auth core ← IN PROGRESS
-- [ ] T-0.6 RBAC policy module
-- [ ] T-0.7 Audit event writer
-- [ ] T-0.8 Idempotency middleware
+- [x] T-0.5 Auth core — `78c9339`
+- [x] T-0.6 RBAC policy module — `b8fb1e4`
+- [x] T-0.7 Audit event writer — pending commit
+- [ ] T-0.8 Idempotency middleware ← NEXT
 - [ ] T-0.9 Tenants/memberships/clients API
 - [ ] T-0.10 Web shell + auth + clients UI
 - [ ] **Gate A** — IC-0: RLS + RBAC + audit proven
@@ -328,19 +328,19 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Phase:** INTEGRATION · **Deps:** T-0.3
 - **Result:** 7 security tests; no context = no rows; cross-tenant write rejected; app role cannot read `alembic_version`.
 
-### T-0.5 — Auth core — ⏳ TODO
+### T-0.5 — Auth core — ✅ DONE (`78c9339`)
 - **Added:** hash refresh tokens at rest; rotation, reuse detection, revocation, logout; concurrent-refresh test; 15-minute access tokens; httpOnly cookies only (no token in any response body).
 - **Scope:** argon2id hashing; JWT mint/verify with `iss`/`aud`; login, refresh (rotation + reuse detection), logout; `current_user` dependency; `tenant_context` dependency resolving active membership.
 - **Accept:** unit tests for expiry, bad signature, refresh reuse; tenant id is never accepted from request payload.
 - **Phase:** UNIT · **Deps:** T-0.3
 
-### T-0.6 — RBAC policy module — ⏳ TODO
+### T-0.6 — RBAC policy module — ✅ DONE (`b8fb1e4`)
 - **Added:** tenant switching re-resolves membership + role server-side; revoked membership fails closed; permissions never trusted from the token.
 - **Scope:** permission enum + role→permission matrix from §13.1; `require_permission` dependency; deny-by-default; configurable manager-approval flag per tenant.
 - **Accept:** exhaustive matrix test — every role × action asserted; bookkeeper cannot approve/export; client user limited to own client.
 - **Phase:** UNIT · **Deps:** T-0.5
 
-### T-0.7 — Audit event writer — ⏳ TODO
+### T-0.7 — Audit event writer — ✅ DONE
 - **Added:** record tenant_id, actor, action, request_id and correlation_id; append-only trigger blocks UPDATE/DELETE for the app role.
 - **Scope:** `audit_events` migration (append-only), writer service accepting actor/action/before/after/correlation, DB trigger blocking UPDATE/DELETE for app role.
 - **Accept:** audit row written inside the same transaction as the state change (rollback removes both); app role cannot mutate audit rows.
