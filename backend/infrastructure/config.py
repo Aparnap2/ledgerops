@@ -1,8 +1,9 @@
 """Typed application settings loaded from environment and .env."""
 
 from functools import lru_cache
+from typing import Self
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,6 +50,37 @@ class Settings(BaseSettings):
     jwt_audience: str = "ledgerops-api"
     access_token_ttl_seconds: int = 900
     refresh_token_ttl_seconds: int = 604800
+
+    @model_validator(mode="after")
+    def _require_secure_production_config(self) -> Self:
+        """Fail fast in production on insecure cookie/origin/secret config.
+
+        Local development defaults (plain HTTP, dev JWT secret) are fine
+        locally; in production they are startup errors, not warnings.
+        """
+        if self.environment != "production":
+            return self
+        problems: list[str] = []
+        if not self.cookie_secure:
+            problems.append("COOKIE_SECURE must be true when ENVIRONMENT=production")
+        if not self.web_origin.startswith("https://"):
+            problems.append("WEB_ORIGIN must be an https:// origin in production")
+        if self.cookie_domain is not None and (
+            "://" in self.cookie_domain
+            or ":" in self.cookie_domain
+            or "localhost" in self.cookie_domain
+        ):
+            problems.append(
+                "COOKIE_DOMAIN must be a bare production domain (no scheme, port or localhost)"
+            )
+        if self.jwt_secret.get_secret_value() == _INSECURE_JWT_SECRET:
+            problems.append("JWT_SECRET must be changed from the development default in production")
+        if problems:
+            raise ValueError("Insecure production configuration: " + "; ".join(problems))
+        return self
+
+
+_INSECURE_JWT_SECRET = "local-dev-only-not-a-real-secret"  # noqa: S105 - known dev default, rejected in production
 
 
 @lru_cache

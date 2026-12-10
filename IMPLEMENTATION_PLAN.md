@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 10
 - Remaining: 39
-- Current milestone: M0 — Foundation
+- Current milestone: M1 — Document infrastructure
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
@@ -47,12 +47,12 @@ provider, no mandatory paid infrastructure.
 - [x] Gate A security checklist (see above) — evidence complete, sign-off pending review
 - [x] T-0.5 Auth core — `78c9339`
 - [x] T-0.6 RBAC policy module — `b8fb1e4`
-- [x] T-0.7 Audit event writer — pending commit
+- [x] T-0.7 Audit event writer — `4399bb0`
 - [x] T-0.8 Idempotency service — `ecf17d0`
 - [x] T-0.9 Clients/memberships API — `831ff91`
 - [x] T-0.10 Web shell + auth + clients UI — `4288dc8`
 - [x] T-0.11 Foundation observability — `bbc80a7`
-- [ ] **Gate A** — IC-0: RLS + RBAC + audit proven
+- [x] **Gate A** — IC-0: **APPROVED 2026-12-10** (evidence at `f350fab`; PR #1 remains draft/unmerged)
 - [ ] M1 (T-1.1…T-1.9) → **Gate B**
 - [ ] M2 (T-2.1…T-2.7) → IC-2
 - [ ] M3 (T-3.1…T-3.6) → **Gate C**
@@ -383,7 +383,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M1 — Document infrastructure (intake, storage, queue, outbox)
 
-### T-1.1 — Storage abstraction — ⏳ TODO
+### T-1.1 — Storage abstraction — ⏳ TODO ← NEXT
 - **Scope:** `StorageBackend` protocol; local FS + S3/RustFS impls; content-addressed keys; streaming upload; presigned GET (60 s); path-traversal + key-leak guards.
 - **Accept:** round-trip put/get/delete on both backends; no public bucket; signed URL expires.
 - **Phase:** INTEGRATION · **Deps:** T-0.1
