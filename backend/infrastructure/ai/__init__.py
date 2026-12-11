@@ -1,5 +1,9 @@
 """AI provider infrastructure: extraction protocols and the stub (T-2.3)."""
 
+from backend.infrastructure.ai.ocr.tesseract import (
+    TesseractOCRProvider,
+    tesseract_provider,
+)
 from backend.infrastructure.ai.protocols import (
     ClassificationResult,
     DocumentExtractor,
@@ -26,6 +30,8 @@ __all__ = [
     "ProviderError",
     "ProviderOutputError",
     "StubExtractor",
+    "TesseractOCRProvider",
     "extractor_from_settings",
     "load_stub_extractor",
+    "tesseract_provider",
 ]
