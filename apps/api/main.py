@@ -90,6 +90,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(members_router)
     app.include_router(review_router)
     app.include_router(tasks_router)
+    # ROUTE-AUTO-CHECKLISTS
+    # ROUTE-AUTO-AUDIT
+    # ROUTE-AUTO-DASHBOARD
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:

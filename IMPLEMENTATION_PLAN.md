@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 37
 - Remaining: 12
-- Current milestone: Gate V — Real provider integration (adapter complete, awaiting founder review)
+- Current milestone: Post-Gate-V wave — M4 completion (T-4.6–T-4.8), M5 reporting (T-5.1–T-5.4), M6 prep (T-6.1/T-6.2), operational evidence (gold-set expansion)
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
@@ -69,13 +69,13 @@ provider, no mandatory paid infrastructure.
 - [x] T-2.4 OCR adapter — `844311f`
 - [x] T-2.7 Classification handling (migration 0017) — `26edc0f`
 - [x] T-2.6 Evaluation harness (gold set) — `db281bb`
-- [ ] T-2.5 Real AI adapter — DEFERRED to Gate V (founder decision)
+- [x] T-2.5 Real AI adapter (Gate V) — OpenRouter opt-in, stub default; fencing/timeout lifecycle remediated — `6a62d81`
 - [x] M2 founder checkpoint sign-off — **APPROVED by founder 2026-12-11 at `0dd9c6c`**
 - [x] IC-2 (M3 acceptance) — **APPROVED by founder 2026-12-11 at `6074c65`** (deterministic rules, duplicate candidates, exception idempotency verified; PR #1 remains draft/unmerged)
 - [x] M3 (T-3.1…T-3.6) → IC-2 APPROVED at `6074c65` (Gate C follows M4)
 - [x] M4 vertical slice (T-4.1–T-4.5) — APPROVED at `7c679b4`
-- [ ] T-4.6–T-4.8 checklists/follow-ups — behind Gate V
-- [ ] **Gate V** — real provider integration (T-2.5) ← NEXT
+- [ ] T-4.6–T-4.8 checklists/follow-ups — authorized post-Gate-V (T-4.6 owns migration 0026)
+- [x] **Gate V** — **APPROVED by founder at `6a62d81`** (2026-12-11; adapter, claim fencing, timeout/cancellation lifecycle accepted; ledger = best-effort telemetry, gold-v1 = synthetic plumbing only; PR #1 remains draft/unmerged, approval is not merge authorization)
 - [ ] M5 (T-5.1…T-5.4) → **Gate D1**
 - [ ] M6 (T-6.1…T-6.6) → **Gate D2** (pilot-ready)
 
@@ -644,7 +644,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 1. **Gate A (M0):** tenant isolation + RBAC proven by tests. Nothing proceeds until RLS is green.
 2. **Gate B (M1):** upload → storage → queue → audit works with idempotent retry.
 3. **Gate C (M3):** validation + exceptions deterministic on fixtures.
-4. **Gate V (T-4.4/T-4.5):** spec §21 vertical slice demoable end to end.
+4. **Gate V (T-2.5):** real provider integration APPROVED at `6a62d81` (2026-12-11) after three remediation rounds (failure taxonomy + ledger, fenced run claims, timeout/thread lifecycle + cancellation-safe deterministic errors). Vertical slice had been approved earlier at `7c679b4`.
 5. **Gate D (M6):** security + chaos suites green, then pilot deployment.
 
 ## Explicitly deferred (do not build)

@@ -9,6 +9,7 @@ from backend.application.use_cases.exports import models as export_models  # noq
 from backend.domain.approvals import models as approval_models  # noqa: F401
 from backend.domain.audit import models as audit_models  # noqa: F401
 from backend.domain.auth import models as auth_models  # noqa: F401
+from backend.domain.checklists import models as checklist_models  # noqa: F401
 from backend.domain.clients import models as client_models  # noqa: F401
 from backend.domain.documents import models as document_models  # noqa: F401
 from backend.domain.exceptions import models as exception_models  # noqa: F401
