@@ -11,7 +11,6 @@ import asyncio
 import json
 import threading
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -150,7 +149,7 @@ def _mark_receipt(
 
 
 CLAIM_TTL_SECONDS = 60
-CLAIM_WAIT_SECONDS = 30.0
+CLAIM_WAIT_SECONDS = 90.0  # > TTL: waiters normally take over in-execution
 _CLAIM_POLL_SECONDS = 0.25
 
 
@@ -215,10 +214,12 @@ def _acquire_claim(
                 conn.execute(
                     text(
                         "SELECT receipt_id, status, document_ids, last_error, claimed_at, "
-                        "claim_token, claim_generation FROM integration_message_claims "
+                        "claim_token, claim_generation, "
+                        "claimed_at < now() - make_interval(secs => :ttl) AS expired "
+                        "FROM integration_message_claims "
                         "WHERE connection_id = :c AND provider_message_id = :m"
                     ),
-                    {"c": str(connection_id), "m": provider_message_id},
+                    {"c": str(connection_id), "m": provider_message_id, "ttl": CLAIM_TTL_SECONDS},
                 )
                 .mappings()
                 .one()
@@ -227,15 +228,17 @@ def _acquire_claim(
                 return ("completed", None, list(row["document_ids"] or []), None)
             if row["status"] == "FAILED":
                 return ("failed", None, [], str(row["last_error"] or "processing failed"))
-            cutoff = datetime.now(UTC) - timedelta(seconds=CLAIM_TTL_SECONDS)
-            if row["claimed_at"] < cutoff:
+            if row["expired"]:
                 took = conn.execute(
                     text(
                         "UPDATE integration_message_claims SET claim_token = :token, "
                         "claim_generation = claim_generation + 1, receipt_id = :r, "
-                        "claimed_at = now() "
+                        "status = 'PROCESSING', document_ids = '[]'::jsonb, "
+                        "last_error = NULL, completed_at = NULL, claimed_at = now() "
                         "WHERE connection_id = :c AND provider_message_id = :m "
-                        "AND claim_generation = :gen AND claimed_at < :cutoff "
+                        "AND status = 'PROCESSING' "
+                        "AND claim_generation = :gen "
+                        "AND claimed_at < now() - make_interval(secs => :ttl) "
                         "RETURNING claim_generation"
                     ),
                     {
@@ -244,7 +247,7 @@ def _acquire_claim(
                         "c": str(connection_id),
                         "m": provider_message_id,
                         "gen": row["claim_generation"],
-                        "cutoff": cutoff,
+                        "ttl": CLAIM_TTL_SECONDS,
                     },
                 ).first()
                 if took is not None:
@@ -269,6 +272,7 @@ def _heartbeat_claim(
             text(
                 "UPDATE integration_message_claims SET claimed_at = now() "
                 "WHERE connection_id = :c AND provider_message_id = :m "
+                "AND status = 'PROCESSING' "
                 "AND claim_token = :token AND claim_generation = :gen "
                 "RETURNING connection_id"
             ),
@@ -328,6 +332,7 @@ def _finish_claim(
                 "document_ids = CAST(:ids AS jsonb), last_error = :error, "
                 "completed_at = now() "
                 "WHERE connection_id = :c AND provider_message_id = :m "
+                "AND status = 'PROCESSING' "
                 "AND claim_token = :token AND claim_generation = :gen "
                 "RETURNING connection_id"
             ),
@@ -373,7 +378,8 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
         receipt = (
             conn.execute(
                 text(
-                    "SELECT status, tenant_id, document_ids FROM integration_events WHERE id = :id"
+                    "SELECT status, tenant_id, connection_id, document_ids "
+                    "FROM integration_events WHERE id = :id"
                 ),
                 {"id": str(receipt_id)},
             )
@@ -395,6 +401,15 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
             .mappings()
             .one()
         )
+    if str(receipt["connection_id"]) != str(connection_id) or str(receipt["tenant_id"]) != str(
+        connection["tenant_id"]
+    ):
+        logger.error(
+            "integration.receipt_connection_mismatch",
+            receipt_id=str(receipt_id),
+            connection_id=str(connection_id),
+        )
+        return {"mismatch": True}
     tenant_id = connection["tenant_id"]
     adapter = _adapter_for(str(connection["provider"]), settings)
 
@@ -420,6 +435,36 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
         return {"duplicate_failed": True}
     if handle is None:  # defensive: _acquire_claim contract
         raise RuntimeError("claim acquisition returned no handle")
+
+    # Lease heartbeat on its own thread/connection: keeps a live owner
+    # unfenceable during long fetches/ingests; stopped in the finally below.
+    _hb_stop = threading.Event()
+
+    def _heartbeat_loop() -> None:
+        hb_engine = create_engine(settings.database_url_sync)
+        try:
+            while not _hb_stop.wait(CLAIM_TTL_SECONDS / 3):
+                try:
+                    _heartbeat_claim(
+                        hb_engine,
+                        connection_id=connection_id,
+                        provider_message_id=provider_message_id,
+                        handle=handle,
+                    )
+                except StaleClaimError:
+                    logger.warning(
+                        "integration.claim_fenced_out",
+                        connection_id=str(connection_id),
+                        provider_message_id=provider_message_id,
+                    )
+                    return
+                except Exception:
+                    logger.exception("integration.heartbeat_failed")
+        finally:
+            hb_engine.dispose()
+
+    _hb_thread = threading.Thread(target=_heartbeat_loop, name="claim-heartbeat", daemon=True)
+    _hb_thread.start()
 
     def finish(
         status: str,
@@ -496,13 +541,19 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
                         {"cursor": page.next_cursor, "id": str(connection_id)},
                     )
             finish("COMPLETED", document_ids=[])
-            _mark_receipt(engine, receipt_id, status="COMPLETED", document_ids=[])
             return {"history_resolved": created}
 
         message = adapter.fetch_message(provider_message_id)
         client_id = _resolve_client(engine, tenant_id, message.sender_email)
         if client_id is None:
-            finish("FAILED", last_error="CLIENT_UNRESOLVED: sender not matched")
+            # Not terminal: release the lease so a later delivery (after the
+            # client is onboarded) can ingest. The receipt records FAILED.
+            _release_claim(
+                engine,
+                connection_id=connection_id,
+                provider_message_id=provider_message_id,
+                handle=handle,
+            )
             _mark_receipt(
                 engine,
                 receipt_id,
@@ -535,7 +586,12 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
                 )
             )
         if not attachments:
-            finish("FAILED", last_error="NO_ATTACHMENTS")
+            _release_claim(
+                engine,
+                connection_id=connection_id,
+                provider_message_id=provider_message_id,
+                handle=handle,
+            )
             _mark_receipt(engine, receipt_id, status="FAILED", last_error="NO_ATTACHMENTS")
             return {"unresolved": True}
 
@@ -570,10 +626,12 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
             handle=handle,
         )
         raise
+    finally:
+        _hb_stop.set()
+        _hb_thread.join(timeout=5)
 
     document_ids = [str(d["id"]) for d in documents]
-    finish("COMPLETED", document_ids=document_ids)
-    _mark_receipt(engine, receipt_id, status="COMPLETED", document_ids=document_ids)
+    finish("COMPLETED", document_ids=document_ids)  # bulk-converges our receipt too
     logger.info(
         "integration.message_processed",
         connection_id=str(connection_id),
@@ -583,12 +641,20 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
     return {"processed": True, "documents": len(document_ids)}
 
 
-@app.task(name="ledgerops.integrations.process_message")
-def process_message(event: dict[str, Any]) -> dict[str, Any]:
+@app.task(name="ledgerops.integrations.process_message", bind=True)
+def process_message(self: Any, event: dict[str, Any]) -> dict[str, Any]:
     settings = get_settings()
     engine = _owner_engine()
     try:
         return _process_one(engine, settings, event)
+    except MessageClaimBusy as exc:
+        # Another live execution owns the message: requeue instead of
+        # burning the retry budget into the DLQ.
+        raise self.retry(exc=exc, countdown=30) from exc
+    except StaleClaimError:
+        # Superseded by a takeover; the successor converged the receipts.
+        logger.info("integration.stale_execution_abandoned", event_id=event.get("event_id"))
+        return {"stale": True}
     finally:
         engine.dispose()
 

@@ -293,22 +293,38 @@ async def ingest_attachments(
     the same attachment. Without a scope (IMAP fallback), uploads rely on
     content deduplication only.
     """
-    await set_tenant_context(session, tenant_id)  # type: ignore[arg-type]
     documents: list[dict[str, Any]] = []
     for attachment in attachments:
+        # upload_document commits internally, dropping transaction-local RLS
+        # context — reset it every iteration (unscoped path included).
+        await set_tenant_context(session, tenant_id)  # type: ignore[arg-type]
+        scoped_attachment_id = attachment.attachment_id
+        if attachment_scope is not None and not scoped_attachment_id:
+            # Fail closed: derive a stable identity from content rather than
+            # silently bypassing the attachment claim.
+            scoped_attachment_id = "sha256:" + hashlib.sha256(attachment.data).hexdigest()
         record: dict[str, Any] | None = None
-        if attachment_scope is not None and attachment.attachment_id:
+        if attachment_scope is not None and scoped_attachment_id:
             kind, existing_record = await _claim_attachment(
                 session,
                 tenant_id=tenant_id,
                 scope=attachment_scope,
-                attachment_id=attachment.attachment_id,
+                attachment_id=scoped_attachment_id,
             )
             if kind == "completed":
                 if existing_record is None:
                     raise StaleAttachmentClaim("completed attachment missing document")
                 documents.append(existing_record)
                 continue
+        idempotency_key = None
+        if attachment_scope is not None and scoped_attachment_id:
+            # Backstop for the takeover-overlap window: even if a stale
+            # predecessor and successor both reach upload_document, the
+            # idempotency claim serialises them into exactly one document.
+            idempotency_key = (
+                f"integration-attachment:{attachment_scope['connection_id']}:"
+                f"{attachment_scope['provider_message_id']}:{scoped_attachment_id}"
+            )
         outcome = await document_service.upload_document(
             session,
             storage=storage,
@@ -320,19 +336,22 @@ async def ingest_attachments(
             document_type=None,
             filename=attachment.filename,
             stream=_single(attachment.data),
-            idempotency_key=None,
+            idempotency_key=idempotency_key,
             max_bytes=max_bytes,
             source_channel=source_channel,
             received_from=sender_email,
         )
-        if outcome.record is not None:
+        if outcome.replay is not None:
+            record = dict(outcome.replay.body)
+        elif outcome.record is not None:
             record = outcome.record
-            if attachment_scope is not None and attachment.attachment_id:
+        if record is not None:
+            if attachment_scope is not None and scoped_attachment_id:
                 await _link_attachment(
                     session,
                     tenant_id=tenant_id,
                     scope=attachment_scope,
-                    attachment_id=attachment.attachment_id,
+                    attachment_id=scoped_attachment_id,
                     document_id=record["id"],
                 )
             documents.append(record)

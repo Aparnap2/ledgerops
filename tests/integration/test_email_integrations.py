@@ -1,5 +1,6 @@
 """Email integrations: webhook auth/dedupe, ingestion, reconciliation, DLQ."""
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -269,6 +270,10 @@ async def test_reconciliation_recovers_missed_notification(
         )
         conn.execute(
             text("DELETE FROM processed_events WHERE tenant_id = :t"),
+            {"t": seeded_user["tenant"]},
+        )
+        conn.execute(
+            text("DELETE FROM idempotency_keys WHERE tenant_id = :t"),
             {"t": seeded_user["tenant"]},
         )
         conn.execute(
@@ -912,6 +917,226 @@ async def test_same_message_different_connections_have_independent_claims(
         _scalar(
             test_database_url,
             "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 1
+    )
+
+
+async def test_takeover_during_ingest_fences_stale_worker(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from apps.worker.integration_tasks import process_message
+    from backend.infrastructure.integrations.gmail.client import gmail_adapter
+
+    api, _settings, connection_id = gmail_api
+    assert (await _notify(api, connection_id, "msg-1", "evt-takeover-a")).status_code == 202
+    assert (await _notify(api, connection_id, "msg-1", "evt-takeover-b")).status_code == 202
+
+    real_adapter = gmail_adapter("http://localhost:3001")
+
+    class SlowFetchAdapter:
+        def fetch_message(self, message_id: str):  # type: ignore[no-untyped-def]
+            time.sleep(2.0)
+            return real_adapter.fetch_message(message_id)
+
+        def fetch_attachment(self, mid: str, aid: str) -> bytes:
+            return real_adapter.fetch_attachment(mid, aid)
+
+        def list_history_since(self, cursor: object) -> object:
+            return real_adapter.list_history_since(cursor)  # type: ignore[arg-type]
+
+        def renew_subscription(self, mailbox: str):  # type: ignore[no-untyped-def]
+            return real_adapter.renew_subscription(mailbox)
+
+    monkeypatch.setattr(
+        "apps.worker.integration_tasks._adapter_for",
+        lambda provider, settings: SlowFetchAdapter(),
+    )
+
+    receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    assert len(receipts) == 2
+    events = [_event_for(r, connection_id, "msg-1") for r in receipts]
+
+    def run(event: dict[str, object]) -> dict[str, object]:
+        return process_message.apply(args=[event]).get(timeout=60)  # type: ignore[return-value]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future_a = pool.submit(run, events[0])
+        # Wait for A's claim to exist, then expire its heartbeat so B takes over.
+        engine = create_engine(test_database_url)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with engine.connect() as conn:
+                exists = conn.execute(
+                    text(
+                        "SELECT count(*) FROM integration_message_claims WHERE connection_id = :c"
+                    ),
+                    {"c": connection_id},
+                ).scalar_one()
+            if exists:
+                break
+            await asyncio.sleep(0.1)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE integration_message_claims SET claimed_at = now() - interval '2 minutes' "
+                    "WHERE connection_id = :c"
+                ),
+                {"c": connection_id},
+            )
+        engine.dispose()
+
+        future_b = pool.submit(run, events[1])
+        result_a = future_a.result(timeout=60)
+        result_b = future_b.result(timeout=60)
+
+    # Exactly one ingestion; the stale execution reports stale, never processed.
+    assert result_a == {"stale": True} or result_b == {"stale": True}
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 1
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT claim_generation FROM integration_message_claims WHERE connection_id = :c",
+            {"c": connection_id},
+        )
+        == 2
+    )
+
+
+async def test_completed_claim_cannot_be_resurrected_by_takeover(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+) -> None:
+    from apps.worker.integration_tasks import _acquire_claim
+
+    _api, _settings, connection_id = gmail_api
+    engine = create_engine(test_database_url)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO integration_message_claims "
+                "(tenant_id, connection_id, provider_message_id, receipt_id, status, "
+                " claim_token, claim_generation, document_ids, claimed_at, completed_at) "
+                "VALUES (:t, :c, 'msg-1', :r, 'COMPLETED', 'old-token', 3, "
+                " CAST(:ids AS jsonb), now() - interval '2 minutes', now())"
+            ),
+            {
+                "t": seeded_user["tenant"],
+                "c": connection_id,
+                "r": str(uuid.uuid4()),
+                "ids": json.dumps([str(uuid.uuid4())]),
+            },
+        )
+    try:
+        kind, handle, doc_ids, _err = _acquire_claim(
+            engine,
+            tenant_id=seeded_user["tenant"],
+            connection_id=connection_id,
+            provider_message_id="msg-1",
+            receipt_id=str(uuid.uuid4()),
+        )
+    finally:
+        engine.dispose()
+
+    assert kind == "completed"
+    assert handle is None
+    assert len(doc_ids) == 1
+
+    engine = create_engine(test_database_url)
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT status, claim_generation FROM integration_message_claims "
+                "WHERE connection_id = :c"
+            ),
+            {"c": connection_id},
+        ).one()
+    engine.dispose()
+    assert (row.status, row.claim_generation) == ("COMPLETED", 3)
+
+
+async def test_unscoped_multi_attachment_ingest_sets_context_each_round(
+    app_settings: object,
+    seeded_user: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    from backend.application.services import integrations as integration_service
+    from backend.application.services.scanning import NoOpMalwareScanner
+    from backend.domain.integrations.events import Attachment
+    from backend.infrastructure.database.session import session_factory
+    from backend.infrastructure.storage import LocalFileStorage
+
+    attachments = [
+        Attachment(filename="one.pdf", data=b"%PDF-1.7\none\n", attachment_id="part-0"),
+        Attachment(filename="two.pdf", data=b"%PDF-1.7\ntwo\n", attachment_id="part-1"),
+    ]
+    async with session_factory()() as session:
+        documents = await integration_service.ingest_attachments(
+            session,
+            storage=LocalFileStorage(tmp_path / "storage"),
+            scanner=NoOpMalwareScanner(),
+            tenant_id=uuid.UUID(seeded_user["tenant"]),
+            client_id=uuid.UUID(seeded_user["client"]),
+            sender_email="billing@acme.example",
+            attachments=attachments,
+            source_channel="EMAIL",
+            max_bytes=10_000_000,
+        )
+    assert len(documents) == 2
+    assert documents[0]["id"] != documents[1]["id"]
+
+
+async def test_unresolved_then_client_created_ingests_on_redelivery(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    api, _settings, connection_id = gmail_api
+
+    assert (await _notify(api, connection_id, "msg-unknown", "evt-unresolved-1")).status_code == 202
+    _relay(test_database_url)
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 0
+    )
+
+    # Client onboards after the email arrived; redelivery now resolves.
+    engine = create_engine(test_database_url)
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE clients SET email = 'stranger@example.com' WHERE id = :cid"),
+            {"cid": seeded_user["client"]},
+        )
+    engine.dispose()
+
+    assert (await _notify(api, connection_id, "msg-unknown", "evt-unresolved-2")).status_code == 202
+    _relay(test_database_url)
+
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t AND source_channel = 'EMAIL'",
             {"t": seeded_user["tenant"]},
         )
         == 1
