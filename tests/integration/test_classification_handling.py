@@ -218,6 +218,7 @@ async def test_confident_classification_row_and_validating_document(
             "source_text": "INV-1001",
             "confidence": "0.98",
         },
+        "invoice_date": {"value": "2026-12-01", "page": 1, "confidence": "0.90"},
         "grand_total": {
             "value": {"amount": "118.00", "currency": "INR"},
             "page": 1,
