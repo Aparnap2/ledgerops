@@ -603,6 +603,179 @@ async def test_duplicate_delivery_after_success_is_already_finished(
     assert len(extractions) == 1
 
 
+async def test_concurrent_retry_deliveries_fenced_single_owner(
+    openrouter_env: tuple[AsyncClient, Settings, _CannedOpenRouterHandler],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+) -> None:
+    """Gate V re-review blocker proof (real Postgres):
+
+    one RUNNING run, two concurrent retry deliveries: exactly one obtains
+    ownership after lease expiry (a live lease grants neither); the stale
+    owner cannot record ledger rows, pass the in-transaction persist fence,
+    or finish the run after takeover; the new owner can do all three.
+    """
+    import uuid as _uuid
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from apps.worker.processing_tasks import (
+        RunClaimHandle,
+        StaleClaimError,
+        _check_claim_in_session,
+        _finish_run,
+        _mark_run_running,
+        _record_provider_calls,
+    )
+    from backend.infrastructure.database.session import set_tenant_context
+
+    api, _settings_obj, _handler = openrouter_env
+    await _enter_firm(api, seeded_user)
+    uploaded = await _upload(api, seeded_user)
+    tenant_id = _uuid.UUID(seeded_user["tenant"])
+
+    engine = create_engine(test_database_url)
+    try:
+        with engine.connect() as conn:
+            run_id = str(
+                conn.execute(
+                    text(
+                        "SELECT id FROM processing_runs WHERE document_id = :doc "
+                        "ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"doc": uploaded["id"]},
+                ).scalar_one()
+            )
+
+        def _claim(retries: int, wait: float) -> Any:
+            eng = create_engine(test_database_url)
+            try:
+                return _mark_run_running(
+                    eng,
+                    document_id=uploaded["id"],
+                    run_id=run_id,
+                    retries=retries,
+                    wait_seconds=wait,
+                )
+            finally:
+                eng.dispose()
+
+        # Initial delivery owns the run at generation 1.
+        first = _claim(retries=0, wait=0)
+        assert not isinstance(first, dict)
+        _t, _v, handle_a = first
+        assert handle_a.generation == 1
+
+        # Two concurrent retry deliveries against the live lease: neither
+        # obtains ownership (retries>0 alone no longer grants takeover).
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            dupes = list(pool.map(lambda _i: _claim(retries=1, wait=0), range(2)))
+        assert all(isinstance(d, dict) and d.get("already_running") for d in dupes)
+
+        # Owner dies (no heartbeat/release): expire the lease, then two
+        # concurrent takeover attempts race; exactly one wins generation 2.
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE processing_runs SET claim_expires_at = now() - interval '1 second'")
+            )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = list(pool.map(lambda _i: _claim(retries=1, wait=0), range(2)))
+        winners = [a for a in attempts if not isinstance(a, dict)]
+        losers = [a for a in attempts if isinstance(a, dict)]
+        assert len(winners) == 1
+        assert all(item.get("already_running") for item in losers)
+        _t2, _v2, handle_b = winners[0]
+        assert isinstance(handle_b, RunClaimHandle)
+        assert handle_b.generation == 2
+        assert handle_b.token != handle_a.token
+
+        stats = [
+            {
+                "operation": "CLASSIFY",
+                "provider": "openrouter",
+                "requested_model": "test-model",
+                "served_model": "test-model",
+                "prompt_version": "openrouter-v1",
+                "schema_version": "extraction/v1",
+                "tokens_in": 10,
+                "tokens_out": 20,
+                "cost_usd": Decimal("0.0025"),
+                "latency_ms": 12,
+                "attempts": 1,
+                "status": "SUCCEEDED",
+                "error_type": None,
+            }
+        ]
+
+        # Stale owner: ledger write fenced out, finish fenced out.
+        _record_provider_calls(
+            engine, tenant_id=tenant_id, run_id=run_id, stats=stats, handle=handle_a
+        )
+        assert _finish_run(engine, run_id=run_id, status="SUCCEEDED", handle=handle_a) is False
+
+        # In-transaction persist fence: stale handle raises, owner passes.
+        async_engine = create_async_engine(
+            app_async_url(test_database_url).render_as_string(hide_password=False)
+        )
+        factory = async_sessionmaker(async_engine, expire_on_commit=False)
+        try:
+            async with factory() as session:
+                await set_tenant_context(session, tenant_id)
+                await _check_claim_in_session(
+                    session, tenant_id=tenant_id, run_id=_uuid.UUID(run_id), handle=handle_b
+                )
+                await session.commit()
+            async with factory() as session:
+                await set_tenant_context(session, tenant_id)
+                try:
+                    await _check_claim_in_session(
+                        session, tenant_id=tenant_id, run_id=_uuid.UUID(run_id), handle=handle_a
+                    )
+                except StaleClaimError:
+                    await session.rollback()
+                else:
+                    raise AssertionError("stale handle passed the persist fence")
+        finally:
+            await async_engine.dispose()
+
+        # Owner: ledger row recorded once (duplicate per generation is a
+        # no-op via the unique constraint), then fenced finish succeeds.
+        _record_provider_calls(
+            engine, tenant_id=tenant_id, run_id=run_id, stats=stats, handle=handle_b
+        )
+        _record_provider_calls(
+            engine, tenant_id=tenant_id, run_id=run_id, stats=stats, handle=handle_b
+        )
+        assert _finish_run(engine, run_id=run_id, status="FAILED", handle=handle_b) is True
+
+        with engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    text(
+                        "SELECT operation, claim_generation FROM provider_calls "
+                        "WHERE tenant_id = :t AND run_id = :r"
+                    ),
+                    {"t": str(tenant_id), "r": run_id},
+                )
+                .mappings()
+                .all()
+            )
+            run_row = (
+                conn.execute(
+                    text("SELECT status, claim_generation FROM processing_runs WHERE id = :r"),
+                    {"r": run_id},
+                )
+                .mappings()
+                .one()
+            )
+        assert [dict(r) for r in rows] == [{"operation": "CLASSIFY", "claim_generation": 2}]
+        assert dict(run_row) == {"status": "FAILED", "claim_generation": 2}
+    finally:
+        engine.dispose()
+
+
 def _settings(**overrides: Any) -> Settings:
     return get_settings().model_copy(update=overrides)
 

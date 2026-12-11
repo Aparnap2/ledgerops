@@ -187,6 +187,11 @@ class ProcessingRun(UUIDPrimaryKeyMixin, Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Claim fencing (migration 0025): per-execution token + monotonic
+    # generation + lease expiry; takeover CAS-increments the generation.
+    claim_token: Mapped[uuid.UUID | None] = mapped_column()
+    claim_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Extraction(UUIDPrimaryKeyMixin, Base):
@@ -341,6 +346,12 @@ class ProviderCall(UUIDPrimaryKeyMixin, Base):
         ),
         Index("idx_provider_calls_tenant_run", "tenant_id", "run_id"),
         Index("idx_provider_calls_tenant_created", "tenant_id", "created_at"),
+        UniqueConstraint(
+            "run_id",
+            "operation",
+            "claim_generation",
+            name="uq_provider_calls_run_operation_generation",
+        ),
     )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(
@@ -358,6 +369,7 @@ class ProviderCall(UUIDPrimaryKeyMixin, Base):
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(18, 9))
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    claim_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     status: Mapped[str] = mapped_column(Text, nullable=False)
     error_type: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(

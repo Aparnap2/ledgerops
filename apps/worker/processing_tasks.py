@@ -1,6 +1,10 @@
 """Classification + extraction worker task (T-2.3): second pipeline hop.
 
-``classify_and_extract`` claims a QUEUED processing run, classifies the
+``classify_and_extract`` claims a QUEUED processing run under a fenced
+claim (per-execution token + monotonic generation + 60s lease renewed by a
+heartbeat thread; takeover only after lease expiry or owner release, and
+every persist/finish/ledger path re-checks token+generation in its own
+transaction), classifies the
 stored bytes through the configured provider, and then either:
 
 * persists the classification row and parks the document in
@@ -13,10 +17,12 @@ stored bytes through the configured provider, and then either:
 Deterministic provider-output failures (``ProviderOutputError`` /
 ``ValidationError``) mark the run and document FAILED and return normally —
 a Celery retry would reproduce the same malformed output forever. Transient
-``ProviderError`` propagates untouched (run still RUNNING) so Celery retries
-with backoff and eventually dead-letters; the async flow is status-aware, so
-a retry resumes from CLASSIFYING/EXTRACTING instead of re-driving an illegal
-transition.
+transient ``ProviderError`` propagates after the claim is released (fenced)
+so the Celery retry takes over at the next generation with backoff and
+eventually dead-letters (terminally marking run+document FAILED); the async
+flow is status-aware, so a retry resumes from CLASSIFYING/EXTRACTING instead
+of re-driving an illegal transition. A takeover-stale execution acks as
+``{"stale_claim": True}`` without committing anything.
 
 The sync wrapper marks the run RUNNING/FINISHED through the owner engine
 (RLS-bypassing, like the outbox relay); the document work runs on a local
@@ -30,9 +36,10 @@ executes via ``asyncio.run`` on a fresh thread.
 import asyncio
 import json
 import threading
+import time
 import uuid
 from contextlib import suppress
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -71,74 +78,63 @@ _DOCUMENT_COLUMNS = (
 )
 _MAX_ERROR_CHARS = 500
 
+# Run-claim fencing (migration 0025), mirroring the integration-claim pattern
+# in ``integration_tasks``: a fresh random token per execution plus a
+# monotonic generation and a short lease renewed by a heartbeat thread.
+# Takeover is possible only after the lease expires (a killed worker stops
+# heartbeating) or after the owner releases the claim on its way out with a
+# transient failure (so the Celery retry can take over immediately at the
+# next generation). Every persist/finish path presents token+generation, so
+# a stale worker fenced out by a takeover cannot commit afterwards.
+RUN_CLAIM_TTL_SECONDS = 60
+RUN_CLAIM_HEARTBEAT_SECONDS = 15.0
+RUN_CLAIM_WAIT_SECONDS = 75.0  # > TTL: duplicates wait, then take over or see terminal
+_RUN_CLAIM_POLL_SECONDS = 0.25
+
+
+class StaleClaimError(RuntimeError):
+    """This execution no longer owns the run claim (fenced out by a takeover)."""
+
+
+@dataclass(frozen=True)
+class RunClaimHandle:
+    token: str
+    generation: int
+
 
 def _owner_engine() -> Engine:
     return create_engine(get_settings().database_url_sync)
 
 
 def _mark_run_running(
-    engine: Engine, *, document_id: str, run_id: str, retries: int = 0
-) -> tuple[uuid.UUID, uuid.UUID] | dict[str, Any]:
-    """Claim a QUEUED run as RUNNING via CAS (owner engine, no RLS).
+    engine: Engine,
+    *,
+    document_id: str,
+    run_id: str,
+    retries: int = 0,
+    wait_seconds: float = RUN_CLAIM_WAIT_SECONDS,
+) -> tuple[uuid.UUID, uuid.UUID, RunClaimHandle] | dict[str, Any]:
+    """Claim a processing run with fencing (owner engine, no RLS).
 
-    Returns ``(tenant_id, document_version_id)`` when the run was claimed
-    (or taken over), or a skip-marker dict when the run is missing, already
-    terminal, or freshly RUNNING under a duplicate delivery. A Celery retry
-    (``retries > 0``) or a RUNNING run untouched for over 10 minutes is
-    taken over with its ``started_at`` preserved.
+    Returns ``(tenant_id, document_version_id, handle)`` when this execution
+    owns the run, or a skip-marker dict when the run is missing, already
+    terminal, or still owned by a live execution after the wait budget.
+    ``retries`` no longer grants takeover by itself: a retry takes over an
+    expired lease (or one the previous execution released on transient
+    failure) via a generation CAS, so two concurrent redeliveries can never
+    both own the run. A duplicate delivery arriving while the owner is live
+    polls until the run turns terminal or the lease expires.
     """
-    with engine.begin() as conn:
-        row = (
-            conn.execute(
-                text(
-                    "SELECT tenant_id, document_version_id, status, started_at "
-                    "FROM processing_runs WHERE id = :run AND document_id = :doc"
-                ),
-                {"run": run_id, "doc": document_id},
-            )
-            .mappings()
-            .first()
-        )
-        if row is None:
-            logger.warning(
-                "document.classify_extract.run_missing",
-                document_id=document_id,
-                run_id=run_id,
-            )
-            return {"missing": True}
-        status = str(row["status"])
-        if status in ("SUCCEEDED", "FAILED", "SUPERSEDED"):
-            logger.info(
-                "document.classify_extract.run_already_finished",
-                document_id=document_id,
-                run_id=run_id,
-                run_status=status,
-            )
-            return {"already_finished": True, "status": status}
-        if status == "QUEUED":
-            claimed = (
-                conn.execute(
-                    text(
-                        "UPDATE processing_runs SET status = 'RUNNING', "
-                        "started_at = COALESCE(started_at, now()), updated_at = now() "
-                        "WHERE id = :run AND document_id = :doc AND status = 'QUEUED' "
-                        "RETURNING tenant_id, document_version_id"
-                    ),
-                    {"run": run_id, "doc": document_id},
-                )
-                .mappings()
-                .first()
-            )
-            if claimed is not None:
-                return (
-                    uuid.UUID(str(claimed["tenant_id"])),
-                    uuid.UUID(str(claimed["document_version_id"])),
-                )
-            # Lost the CAS race: fall through to the RUNNING handling below.
+    _ = retries  # expiry/release govern takeover now; see module notes above
+    token = uuid.uuid4().hex
+    deadline = time.monotonic() + max(wait_seconds, 0.0)
+    while True:
+        with engine.begin() as conn:
             row = (
                 conn.execute(
                     text(
-                        "SELECT tenant_id, document_version_id, status, started_at "
+                        "SELECT tenant_id, document_version_id, status, claim_generation, "
+                        "(claim_expires_at IS NULL OR claim_expires_at < now()) AS expired "
                         "FROM processing_runs WHERE id = :run AND document_id = :doc"
                     ),
                     {"run": run_id, "doc": document_id},
@@ -147,41 +143,128 @@ def _mark_run_running(
                 .first()
             )
             if row is None:
+                logger.warning(
+                    "document.classify_extract.run_missing",
+                    document_id=document_id,
+                    run_id=run_id,
+                )
                 return {"missing": True}
             status = str(row["status"])
             if status in ("SUCCEEDED", "FAILED", "SUPERSEDED"):
+                logger.info(
+                    "document.classify_extract.run_already_finished",
+                    document_id=document_id,
+                    run_id=run_id,
+                    run_status=status,
+                )
                 return {"already_finished": True, "status": status}
-        # RUNNING: takeover only for a Celery retry or a stale run.
-        started_at = row["started_at"]
-        stale = started_at is None
-        if isinstance(started_at, datetime):
-            aware = started_at if started_at.tzinfo is not None else started_at.replace(tzinfo=UTC)
-            stale = aware < datetime.now(UTC) - timedelta(minutes=10)
-        if retries > 0 or stale:
-            taken = (
-                conn.execute(
-                    text(
-                        "UPDATE processing_runs SET status = 'RUNNING', updated_at = now() "
-                        "WHERE id = :run AND document_id = :doc AND status = 'RUNNING' "
-                        "RETURNING tenant_id, document_version_id"
-                    ),
-                    {"run": run_id, "doc": document_id},
+            if status == "QUEUED":
+                claimed = (
+                    conn.execute(
+                        text(
+                            "UPDATE processing_runs SET status = 'RUNNING', "
+                            "started_at = COALESCE(started_at, now()), updated_at = now(), "
+                            "claim_token = :token, "
+                            "claim_generation = claim_generation + 1, "
+                            "claim_expires_at = now() + make_interval(secs => :ttl) "
+                            "WHERE id = :run AND document_id = :doc AND status = 'QUEUED' "
+                            "RETURNING tenant_id, document_version_id, claim_generation"
+                        ),
+                        {
+                            "run": run_id,
+                            "doc": document_id,
+                            "token": token,
+                            "ttl": RUN_CLAIM_TTL_SECONDS,
+                        },
+                    )
+                    .mappings()
+                    .first()
                 )
-                .mappings()
-                .first()
+                if claimed is not None:
+                    return (
+                        uuid.UUID(str(claimed["tenant_id"])),
+                        uuid.UUID(str(claimed["document_version_id"])),
+                        RunClaimHandle(token=token, generation=int(claimed["claim_generation"])),
+                    )
+                # Lost the CAS race; loop to observe the winner / expiry.
+            elif bool(row["expired"]):
+                taken = (
+                    conn.execute(
+                        text(
+                            "UPDATE processing_runs SET status = 'RUNNING', updated_at = now(), "
+                            "claim_token = :token, "
+                            "claim_generation = claim_generation + 1, "
+                            "claim_expires_at = now() + make_interval(secs => :ttl) "
+                            "WHERE id = :run AND document_id = :doc AND status = 'RUNNING' "
+                            "AND claim_generation = :gen "
+                            "AND (claim_expires_at IS NULL OR claim_expires_at < now()) "
+                            "RETURNING tenant_id, document_version_id, claim_generation"
+                        ),
+                        {
+                            "run": run_id,
+                            "doc": document_id,
+                            "token": token,
+                            "gen": int(row["claim_generation"]),
+                            "ttl": RUN_CLAIM_TTL_SECONDS,
+                        },
+                    )
+                    .mappings()
+                    .first()
+                )
+                if taken is not None:
+                    logger.warning(
+                        "document.classify_extract.run_claim_taken_over",
+                        document_id=document_id,
+                        run_id=run_id,
+                        generation=int(taken["claim_generation"]),
+                    )
+                    return (
+                        uuid.UUID(str(taken["tenant_id"])),
+                        uuid.UUID(str(taken["document_version_id"])),
+                        RunClaimHandle(token=token, generation=int(taken["claim_generation"])),
+                    )
+                # Another delivery took over first; loop to re-observe.
+        if time.monotonic() >= deadline:
+            logger.info(
+                "document.classify_extract.run_already_running",
+                document_id=document_id,
+                run_id=run_id,
             )
-            if taken is not None:
-                return (
-                    uuid.UUID(str(taken["tenant_id"])),
-                    uuid.UUID(str(taken["document_version_id"])),
-                )
             return {"already_running": True}
-        logger.info(
-            "document.classify_extract.run_already_running",
-            document_id=document_id,
-            run_id=run_id,
+        time.sleep(_RUN_CLAIM_POLL_SECONDS)
+
+
+def _heartbeat_run_claim(engine: Engine, *, run_id: str, handle: RunClaimHandle) -> bool:
+    """Renew the claim lease; False when this execution has been fenced out."""
+    with engine.begin() as conn:
+        updated = conn.execute(
+            text(
+                "UPDATE processing_runs "
+                "SET claim_expires_at = now() + make_interval(secs => :ttl), updated_at = now() "
+                "WHERE id = :run AND claim_token = :token AND claim_generation = :gen "
+                "AND status = 'RUNNING' RETURNING id"
+            ),
+            {
+                "run": run_id,
+                "token": handle.token,
+                "gen": handle.generation,
+                "ttl": RUN_CLAIM_TTL_SECONDS,
+            },
+        ).first()
+    return updated is not None
+
+
+def _release_run_claim(engine: Engine, *, run_id: str, handle: RunClaimHandle) -> None:
+    """Backdate the lease (fenced) so the Celery retry can take over at once."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE processing_runs SET claim_expires_at = now() - interval '1 second' "
+                "WHERE id = :run AND claim_token = :token AND claim_generation = :gen "
+                "AND status = 'RUNNING'"
+            ),
+            {"run": run_id, "token": handle.token, "gen": handle.generation},
         )
-        return {"already_running": True}
 
 
 def _finish_run(
@@ -189,23 +272,56 @@ def _finish_run(
     *,
     run_id: str,
     status: str,
+    handle: RunClaimHandle | None = None,
     error_type: str | None = None,
     error_message: str | None = None,
-) -> None:
+) -> bool:
+    """Fenced run completion: only the claiming execution may finish the run.
+
+    Returns False (and logs) when this execution has been fenced out by a
+    takeover, so a stale worker cannot overwrite the owner's terminal state.
+    """
     with engine.begin() as conn:
-        conn.execute(
+        if handle is None:
+            conn.execute(
+                text(
+                    "UPDATE processing_runs SET status = :status, finished_at = now(), "
+                    "updated_at = now(), error_type = :error_type, "
+                    "error_message = :error_message WHERE id = :run"
+                ),
+                {
+                    "status": status,
+                    "error_type": error_type,
+                    "error_message": error_message,
+                    "run": run_id,
+                },
+            )
+            return True
+        updated = conn.execute(
             text(
                 "UPDATE processing_runs SET status = :status, finished_at = now(), "
                 "updated_at = now(), error_type = :error_type, "
-                "error_message = :error_message WHERE id = :run"
+                "error_message = :error_message "
+                "WHERE id = :run AND claim_token = :token AND claim_generation = :gen "
+                "AND status = 'RUNNING' RETURNING id"
             ),
             {
                 "status": status,
                 "error_type": error_type,
                 "error_message": error_message,
                 "run": run_id,
+                "token": handle.token,
+                "gen": handle.generation,
             },
+        ).first()
+    if updated is None:
+        logger.warning(
+            "document.classify_extract.stale_finish_skipped",
+            run_id=run_id,
+            generation=handle.generation,
         )
+        return False
+    return True
 
 
 def _mark_run_and_document_failed(
@@ -216,6 +332,7 @@ def _mark_run_and_document_failed(
     run_id: str,
     error_type: str,
     error_message: str,
+    handle: RunClaimHandle | None = None,
 ) -> None:
     """Terminal failure marking on retry exhaustion (owner engine, one txn).
 
@@ -225,18 +342,43 @@ def _mark_run_and_document_failed(
     because this runs in the sync Celery wrapper.
     """
     with engine.begin() as conn:
-        conn.execute(
-            text(
-                "UPDATE processing_runs SET status = 'FAILED', finished_at = now(), "
-                "updated_at = now(), error_type = :error_type, "
-                "error_message = :error_message WHERE id = :run"
-            ),
-            {
-                "error_type": error_type[:_MAX_ERROR_CHARS],
-                "error_message": error_message[:_MAX_ERROR_CHARS],
-                "run": run_id,
-            },
-        )
+        if handle is not None:
+            fenced = conn.execute(
+                text(
+                    "UPDATE processing_runs SET status = 'FAILED', finished_at = now(), "
+                    "updated_at = now(), error_type = :error_type, "
+                    "error_message = :error_message "
+                    "WHERE id = :run AND claim_token = :token AND claim_generation = :gen "
+                    "AND status = 'RUNNING' RETURNING id"
+                ),
+                {
+                    "error_type": error_type[:_MAX_ERROR_CHARS],
+                    "error_message": error_message[:_MAX_ERROR_CHARS],
+                    "run": run_id,
+                    "token": handle.token,
+                    "gen": handle.generation,
+                },
+            ).first()
+            if fenced is None:
+                logger.warning(
+                    "document.classify_extract.stale_terminal_marking_skipped",
+                    run_id=run_id,
+                    generation=handle.generation,
+                )
+                return
+        else:
+            conn.execute(
+                text(
+                    "UPDATE processing_runs SET status = 'FAILED', finished_at = now(), "
+                    "updated_at = now(), error_type = :error_type, "
+                    "error_message = :error_message WHERE id = :run"
+                ),
+                {
+                    "error_type": error_type[:_MAX_ERROR_CHARS],
+                    "error_message": error_message[:_MAX_ERROR_CHARS],
+                    "run": run_id,
+                },
+            )
         before = (
             conn.execute(
                 text("SELECT status FROM documents WHERE tenant_id = :t AND id = :doc"),
@@ -286,12 +428,40 @@ def _record_provider_calls(
     tenant_id: uuid.UUID,
     run_id: str,
     stats: list[dict[str, Any]],
+    handle: RunClaimHandle | None = None,
 ) -> None:
-    """Best-effort provider-call ledger inserts; failures never mask flow."""
+    """Best-effort provider-call ledger inserts; failures never mask flow.
+
+    Fenced: when a handle is given the inserts run only while this execution
+    still owns the run (current token+generation), and each row records the
+    claim generation. The (run, operation, generation) unique constraint is
+    the database-level backstop against duplicate rows per execution.
+    """
     if not stats:
         return
     try:
         with engine.begin() as conn:
+            if handle is not None:
+                current = conn.execute(
+                    text(
+                        "SELECT 1 FROM processing_runs WHERE id = :run AND tenant_id = :t "
+                        "AND claim_token = :token AND claim_generation = :gen "
+                        "AND status = 'RUNNING'"
+                    ),
+                    {
+                        "run": run_id,
+                        "t": str(tenant_id),
+                        "token": handle.token,
+                        "gen": handle.generation,
+                    },
+                ).first()
+                if current is None:
+                    logger.warning(
+                        "document.provider_calls_stale_skipped",
+                        run_id=run_id,
+                        generation=handle.generation,
+                    )
+                    return
             for entry in stats:
                 cost = entry.get("cost_usd")
                 attempts = entry.get("attempts")
@@ -300,10 +470,12 @@ def _record_provider_calls(
                         "INSERT INTO provider_calls "
                         "(tenant_id, run_id, operation, provider, requested_model, "
                         " served_model, prompt_version, schema_version, tokens_in, "
-                        " tokens_out, cost_usd, latency_ms, attempts, status, error_type) "
+                        " tokens_out, cost_usd, latency_ms, attempts, claim_generation, "
+                        " status, error_type) "
                         "VALUES (:t, :run, :operation, :provider, :requested, :served, "
                         " :prompt, :schema, :tokens_in, :tokens_out, :cost_usd, "
-                        " :latency_ms, :attempts, :status, :error_type)"
+                        " :latency_ms, :attempts, :claim_generation, "
+                        " :status, :error_type)"
                     ),
                     {
                         "t": str(tenant_id),
@@ -319,6 +491,7 @@ def _record_provider_calls(
                         "cost_usd": cost,
                         "latency_ms": entry.get("latency_ms"),
                         "attempts": int(attempts) if attempts else 1,
+                        "claim_generation": handle.generation if handle is not None else 0,
                         "status": str(entry.get("status") or "SUCCEEDED"),
                         "error_type": (
                             str(entry.get("error_type"))[:_MAX_ERROR_CHARS]
@@ -344,6 +517,38 @@ def _confidence_data(extraction: EvidencedInvoiceExtraction) -> dict[str, str]:
         if isinstance(confidence, Decimal):
             data[field_name] = str(confidence)
     return data
+
+
+async def _check_claim_in_session(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    run_id: uuid.UUID,
+    handle: RunClaimHandle | None,
+) -> None:
+    """Fence check inside the caller's transaction (same txn as the persist).
+
+    Raises StaleClaimError when a takeover has fenced this execution out, so
+    the surrounding rollback discards every write of the stale execution.
+    """
+    if handle is None:
+        return
+    row = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM processing_runs WHERE tenant_id = :t AND id = :run "
+                "AND claim_token = :token AND claim_generation = :gen AND status = 'RUNNING'"
+            ),
+            {
+                "t": str(tenant_id),
+                "run": str(run_id),
+                "token": handle.token,
+                "gen": handle.generation,
+            },
+        )
+    ).first()
+    if row is None:
+        raise StaleClaimError(f"run {run_id} claim generation {handle.generation} fenced out")
 
 
 async def _load_document(
@@ -377,10 +582,16 @@ async def _transition(
     tenant_id: uuid.UUID,
     document_id: uuid.UUID,
     target: DocumentStatus,
+    run_id: uuid.UUID | None = None,
+    handle: RunClaimHandle | None = None,
 ) -> dict[str, Any]:
     async with factory() as session:
         await set_tenant_context(session, tenant_id)
         try:
+            if run_id is not None:
+                await _check_claim_in_session(
+                    session, tenant_id=tenant_id, run_id=run_id, handle=handle
+                )
             return await transition_document(
                 session,
                 tenant_id=tenant_id,
@@ -401,6 +612,7 @@ async def _apply_classification(
     run_id: uuid.UUID,
     classification: ClassificationResult,
     current_status: str,
+    handle: RunClaimHandle | None = None,
 ) -> str:
     """Persist the classification row with its type update/transition.
 
@@ -413,6 +625,9 @@ async def _apply_classification(
     async with factory() as session:
         await set_tenant_context(session, tenant_id)
         try:
+            await _check_claim_in_session(
+                session, tenant_id=tenant_id, run_id=run_id, handle=handle
+            )
             outcome = await apply_classification(
                 session,
                 tenant_id=tenant_id,
@@ -464,11 +679,15 @@ async def _persist_extraction(
     document_version_id: uuid.UUID,
     run_id: uuid.UUID,
     output: ExtractionOutput,
+    handle: RunClaimHandle | None = None,
 ) -> uuid.UUID:
     """Insert the extraction row; the VALIDATING transition commits both."""
     async with factory() as session:
         await set_tenant_context(session, tenant_id)
         try:
+            await _check_claim_in_session(
+                session, tenant_id=tenant_id, run_id=run_id, handle=handle
+            )
             extraction_id = (
                 await session.execute(
                     text(
@@ -511,12 +730,21 @@ async def _persist_extraction(
 
 
 async def _transition_to_failed(
-    factory: async_sessionmaker[AsyncSession], *, tenant_id: uuid.UUID, document_id: uuid.UUID
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    tenant_id: uuid.UUID,
+    document_id: uuid.UUID,
+    run_id: uuid.UUID | None = None,
+    handle: RunClaimHandle | None = None,
 ) -> None:
     """Best-effort FAILED transition; an illegal edge is logged, not raised."""
     async with factory() as session:
         await set_tenant_context(session, tenant_id)
         try:
+            if run_id is not None:
+                await _check_claim_in_session(
+                    session, tenant_id=tenant_id, run_id=run_id, handle=handle
+                )
             await transition_document(
                 session,
                 tenant_id=tenant_id,
@@ -563,6 +791,8 @@ async def _fail_extraction_and_document(
     tenant_id: uuid.UUID,
     document_id: uuid.UUID,
     extraction_id: uuid.UUID,
+    run_id: uuid.UUID | None = None,
+    handle: RunClaimHandle | None = None,
 ) -> None:
     """Mark the extraction FAILED and transition the document, one txn.
 
@@ -572,6 +802,10 @@ async def _fail_extraction_and_document(
     async with factory() as session:
         await set_tenant_context(session, tenant_id)
         try:
+            if run_id is not None:
+                await _check_claim_in_session(
+                    session, tenant_id=tenant_id, run_id=run_id, handle=handle
+                )
             await session.execute(
                 text(
                     "UPDATE extractions SET processing_status = 'FAILED' "
@@ -608,6 +842,7 @@ async def _validate_extraction(
     run_id: uuid.UUID,
     extraction_id: uuid.UUID,
     stats: list[dict[str, Any]],
+    handle: RunClaimHandle | None = None,
 ) -> dict[str, Any]:
     """Run deterministic validation; AppError/ValidationError is terminal.
 
@@ -618,6 +853,9 @@ async def _validate_extraction(
         async with factory() as session:
             await set_tenant_context(session, tenant_id)
             try:
+                await _check_claim_in_session(
+                    session, tenant_id=tenant_id, run_id=run_id, handle=handle
+                )
                 validation_result = await run_validation(
                     session,
                     tenant_id=tenant_id,
@@ -633,6 +871,8 @@ async def _validate_extraction(
             tenant_id=tenant_id,
             document_id=document_id,
             extraction_id=extraction_id,
+            run_id=run_id,
+            handle=handle,
         )
         logger.warning(
             "document.classify_extract.validation_failed",
@@ -677,6 +917,7 @@ async def _classify_and_extract_async(
     document_version_id: uuid.UUID,
     storage: StorageBackend,
     extractor: DocumentExtractor,
+    handle: RunClaimHandle | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     engine = create_async_engine(settings.database_url)
     factory: async_sessionmaker[AsyncSession] = async_sessionmaker(engine, expire_on_commit=False)
@@ -743,6 +984,7 @@ async def _classify_and_extract_async(
                     run_id=run_id,
                     extraction_id=extraction_id,
                     stats=stats,
+                    handle=handle,
                 )
                 return (result, stats)
             if status not in ("RECEIVED", "CLASSIFYING", "EXTRACTING"):
@@ -759,6 +1001,8 @@ async def _classify_and_extract_async(
                     tenant_id=tenant_id,
                     document_id=document_id,
                     target=DocumentStatus.CLASSIFYING,
+                    run_id=run_id,
+                    handle=handle,
                 )
                 status = "CLASSIFYING"
 
@@ -807,6 +1051,7 @@ async def _classify_and_extract_async(
                     run_id=run_id,
                     classification=classification,
                     current_status=status,
+                    handle=handle,
                 )
                 if outcome != "CLASSIFIED":
                     logger.info(
@@ -857,6 +1102,7 @@ async def _classify_and_extract_async(
                 document_version_id=document_version_id,
                 run_id=run_id,
                 output=output,
+                handle=handle,
             )
             logger.info(
                 "document.classify_extract.extracted",
@@ -878,10 +1124,13 @@ async def _classify_and_extract_async(
                 run_id=run_id,
                 extraction_id=extraction_id,
                 stats=stats,
+                handle=handle,
             )
             return (validation_outcome, stats)
         except (ProviderConfigError, ProviderOutputError, ValidationError) as exc:
-            await _transition_to_failed(factory, tenant_id=tenant_id, document_id=document_id)
+            await _transition_to_failed(
+                factory, tenant_id=tenant_id, document_id=document_id, run_id=run_id, handle=handle
+            )
             logger.warning(
                 "document.classify_extract.provider_output_failed",
                 document_id=str(document_id),
@@ -913,6 +1162,7 @@ def _run_async_flow(
     document_version_id: uuid.UUID,
     storage: StorageBackend,
     extractor: DocumentExtractor,
+    handle: RunClaimHandle | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run the async flow via ``asyncio.run`` on a fresh thread.
 
@@ -937,6 +1187,7 @@ def _run_async_flow(
                     document_version_id=document_version_id,
                     storage=storage,
                     extractor=extractor,
+                    handle=handle,
                 )
             )
             outcome.update(result)
@@ -970,11 +1221,38 @@ def classify_and_extract(
     max_retries = int(getattr(self, "max_retries", 3) or 0)
     extractor: DocumentExtractor | Any = None
     claimed_tenant: uuid.UUID | None = None
+    handle: RunClaimHandle | None = None
+    heartbeat_stop = threading.Event()
+    heartbeat_thread: threading.Thread | None = None
     try:
         started = _mark_run_running(engine, document_id=document_id, run_id=run_id, retries=retries)
         if isinstance(started, dict):
             return started
-        claimed_tenant, document_version_id = started
+        claimed_tenant, document_version_id, handle = started
+
+        def _heartbeat_loop() -> None:
+            while not heartbeat_stop.wait(RUN_CLAIM_HEARTBEAT_SECONDS):
+                try:
+                    if not _heartbeat_run_claim(engine, run_id=run_id, handle=handle):
+                        logger.warning(
+                            "document.classify_extract.claim_fenced_out",
+                            document_id=document_id,
+                            run_id=run_id,
+                            generation=handle.generation,
+                        )
+                        return
+                except Exception:  # transient DB hiccup; next tick retries
+                    logger.warning(
+                        "document.classify_extract.claim_heartbeat_failed",
+                        document_id=document_id,
+                        run_id=run_id,
+                        exc_info=True,
+                    )
+
+        heartbeat_thread = threading.Thread(
+            target=_heartbeat_loop, name="ledgerops-run-claim-heartbeat", daemon=True
+        )
+        heartbeat_thread.start()
         try:
             extractor = factory.extractor_from_settings(settings)
         except ProviderConfigError as exc:
@@ -992,6 +1270,7 @@ def classify_and_extract(
                 run_id=run_id,
                 error_type=type(exc).__name__,
                 error_message=str(exc)[:_MAX_ERROR_CHARS],
+                handle=handle,
             )
             return {
                 "failed": True,
@@ -1007,12 +1286,27 @@ def classify_and_extract(
                 document_version_id=document_version_id,
                 storage=create_storage(settings),
                 extractor=extractor,
+                handle=handle,
             )
+        except StaleClaimError as exc:
+            # Fenced out by a takeover: ack normally (the new owner is
+            # proceeding); never release, mark, or ledger as the old owner.
+            logger.warning(
+                "document.classify_extract.stale_claim_ack",
+                document_id=document_id,
+                run_id=run_id,
+                error_message=str(exc)[:_MAX_ERROR_CHARS],
+            )
+            return {"stale_claim": True}
         except Exception as exc:
             carried = getattr(exc, "provider_call_stats", None)
             if claimed_tenant is not None and isinstance(carried, list) and carried:
                 _record_provider_calls(
-                    engine, tenant_id=claimed_tenant, run_id=run_id, stats=list(carried)
+                    engine,
+                    tenant_id=claimed_tenant,
+                    run_id=run_id,
+                    stats=list(carried),
+                    handle=handle,
                 )
             if retries >= max_retries and claimed_tenant is not None:
                 try:
@@ -1023,6 +1317,7 @@ def classify_and_extract(
                         run_id=run_id,
                         error_type=type(exc).__name__,
                         error_message=str(exc)[:_MAX_ERROR_CHARS],
+                        handle=handle,
                     )
                 except Exception:  # never mask the original failure
                     logger.warning(
@@ -1039,23 +1334,39 @@ def classify_and_extract(
                     error_type=type(exc).__name__,
                     error_message=str(exc)[:_MAX_ERROR_CHARS],
                 )
+            if retries < max_retries and handle is not None:
+                try:
+                    _release_run_claim(engine, run_id=run_id, handle=handle)
+                except Exception:  # release is best-effort; lease expiry backstops
+                    logger.warning(
+                        "document.classify_extract.claim_release_failed",
+                        document_id=document_id,
+                        run_id=run_id,
+                        exc_info=True,
+                    )
             raise
         if claimed_tenant is not None and stats:
-            _record_provider_calls(engine, tenant_id=claimed_tenant, run_id=run_id, stats=stats)
+            _record_provider_calls(
+                engine, tenant_id=claimed_tenant, run_id=run_id, stats=stats, handle=handle
+            )
         if result.get("failed"):
             _finish_run(
                 engine,
                 run_id=run_id,
                 status="FAILED",
+                handle=handle,
                 error_type=str(result.get("error_type") or "ProviderOutputError"),
                 error_message=str(result.get("error_message") or "provider output failed")[
                     :_MAX_ERROR_CHARS
                 ],
             )
         else:
-            _finish_run(engine, run_id=run_id, status="SUCCEEDED")
+            _finish_run(engine, run_id=run_id, status="SUCCEEDED", handle=handle)
         return result
     finally:
+        heartbeat_stop.set()
+        if heartbeat_thread is not None:
+            heartbeat_thread.join(timeout=RUN_CLAIM_HEARTBEAT_SECONDS + 5)
         close = getattr(extractor, "close", None) if extractor is not None else None
         if callable(close):
             try:
