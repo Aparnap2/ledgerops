@@ -1,3 +1,6 @@
+# Local development stack. Credential defaults below are throwaway
+# local-only values (see .env.example); override via environment for any
+# shared deployment.
 name: ledgerops
 
 services:

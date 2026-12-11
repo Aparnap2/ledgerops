@@ -118,6 +118,159 @@ async def _single(data: bytes) -> AsyncIterator[bytes]:
     yield data
 
 
+class StaleAttachmentClaim(Exception):
+    """The attachment row is now owned by a newer claim generation."""
+
+
+_ATTACHMENT_WAIT_SECONDS = 30.0
+_ATTACHMENT_POLL_SECONDS = 0.25
+
+
+async def _claim_attachment(
+    session: object,
+    *,
+    tenant_id: uuid.UUID,
+    scope: dict[str, Any],
+    attachment_id: str,
+) -> tuple[str, dict[str, Any] | None]:
+    """Atomically claim one attachment ingestion for this execution.
+
+    Returns ("owned", None) or ("completed", record). A PROCESSING row from
+    an older generation (previous owner fenced out at the message claim) is
+    taken over; completion links the resulting document_id transactionally.
+    """
+    import asyncio as _asyncio
+    import time as _time
+
+    connection_id = str(scope["connection_id"])
+    message_id = str(scope["provider_message_id"])
+    token = str(scope["claim_token"])
+    generation = int(scope["claim_generation"])
+    deadline = _time.monotonic() + _ATTACHMENT_WAIT_SECONDS
+
+    # Commits below end the transaction-local RLS context; re-set it after each.
+    await set_tenant_context(session, tenant_id)  # type: ignore[arg-type]
+    while True:
+        inserted = (
+            await session.execute(  # type: ignore[attr-defined]
+                text(
+                    "INSERT INTO integration_attachment_ingestions "
+                    "(tenant_id, connection_id, provider_message_id, provider_attachment_id, "
+                    " claim_token, claim_generation) "
+                    "VALUES (:t, :c, :m, :a, :token, :gen) "
+                    "ON CONFLICT (connection_id, provider_message_id, provider_attachment_id) "
+                    "DO NOTHING RETURNING provider_attachment_id"
+                ),
+                {
+                    "t": str(tenant_id),
+                    "c": connection_id,
+                    "m": message_id,
+                    "a": attachment_id,
+                    "token": token,
+                    "gen": generation,
+                },
+            )
+        ).first()
+        if inserted is not None:
+            await session.commit()  # type: ignore[attr-defined]
+            await set_tenant_context(session, tenant_id)  # type: ignore[arg-type]
+            return ("owned", None)
+
+        row = (
+            (
+                await session.execute(  # type: ignore[attr-defined]
+                    text(
+                        "SELECT status, document_id, claim_token, claim_generation "
+                        "FROM integration_attachment_ingestions "
+                        "WHERE connection_id = :c AND provider_message_id = :m "
+                        "AND provider_attachment_id = :a"
+                    ),
+                    {"c": connection_id, "m": message_id, "a": attachment_id},
+                )
+            )
+            .mappings()
+            .one()
+        )
+
+        if row["status"] == "COMPLETED" and row["document_id"] is not None:
+            record = await document_service.get_document_row(
+                session, tenant_id=tenant_id, document_id=row["document_id"]
+            )
+            return ("completed", record)
+
+        if row["claim_generation"] < generation or (
+            row["claim_generation"] == generation and row["claim_token"] == token
+        ):
+            took = (
+                await session.execute(  # type: ignore[attr-defined]
+                    text(
+                        "UPDATE integration_attachment_ingestions "
+                        "SET claim_token = :token, claim_generation = :gen, "
+                        "status = 'PROCESSING', updated_at = now() "
+                        "WHERE connection_id = :c AND provider_message_id = :m "
+                        "AND provider_attachment_id = :a AND claim_generation = :observed "
+                        "RETURNING provider_attachment_id"
+                    ),
+                    {
+                        "token": token,
+                        "gen": generation,
+                        "c": connection_id,
+                        "m": message_id,
+                        "a": attachment_id,
+                        "observed": int(row["claim_generation"]),
+                    },
+                )
+            ).first()
+            if took is not None:
+                await session.commit()  # type: ignore[attr-defined]
+                await set_tenant_context(session, tenant_id)  # type: ignore[arg-type]
+                return ("owned", None)
+        elif int(row["claim_generation"]) > generation:
+            raise StaleAttachmentClaim(
+                f"attachment {attachment_id} owned by newer generation {row['claim_generation']}"
+            )
+
+        if _time.monotonic() >= deadline:
+            raise StaleAttachmentClaim(f"attachment {attachment_id} claim busy")
+        await _asyncio.sleep(_ATTACHMENT_POLL_SECONDS)
+
+
+async def _link_attachment(
+    session: object,
+    *,
+    tenant_id: uuid.UUID,
+    scope: dict[str, Any],
+    attachment_id: str,
+    document_id: Any,
+) -> None:
+    # upload_document committed internally, dropping transaction-local RLS context.
+    await set_tenant_context(session, tenant_id)  # type: ignore[arg-type]
+    updated = (
+        await session.execute(  # type: ignore[attr-defined]
+            text(
+                "UPDATE integration_attachment_ingestions "
+                "SET status = 'COMPLETED', document_id = :doc, updated_at = now() "
+                "WHERE connection_id = :c AND provider_message_id = :m "
+                "AND provider_attachment_id = :a "
+                "AND claim_token = :token AND claim_generation = :gen "
+                "RETURNING provider_attachment_id"
+            ),
+            {
+                "doc": str(document_id),
+                "c": str(scope["connection_id"]),
+                "m": str(scope["provider_message_id"]),
+                "a": attachment_id,
+                "token": str(scope["claim_token"]),
+                "gen": int(scope["claim_generation"]),
+            },
+        )
+    ).first()
+    if updated is None:
+        raise StaleAttachmentClaim(f"attachment {attachment_id} claim fenced out at link time")
+    await session.commit()  # type: ignore[attr-defined]
+    await set_tenant_context(session, tenant_id)  # type: ignore[arg-type]
+
+
 async def ingest_attachments(
     session: object,
     *,
@@ -129,11 +282,33 @@ async def ingest_attachments(
     attachments: list[Attachment],
     source_channel: str,
     max_bytes: int,
+    attachment_scope: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Feed fetched attachments into the shared document pipeline."""
+    """Feed fetched attachments into the shared document pipeline.
+
+    With an ``attachment_scope`` (provider path), each attachment is claimed
+    in ``integration_attachment_ingestions`` keyed by stable provider
+    attachment identity before upload, and linked to its document after —
+    retries and takeovers therefore cannot create a second document for
+    the same attachment. Without a scope (IMAP fallback), uploads rely on
+    content deduplication only.
+    """
     await set_tenant_context(session, tenant_id)  # type: ignore[arg-type]
     documents: list[dict[str, Any]] = []
     for attachment in attachments:
+        record: dict[str, Any] | None = None
+        if attachment_scope is not None and attachment.attachment_id:
+            kind, existing_record = await _claim_attachment(
+                session,
+                tenant_id=tenant_id,
+                scope=attachment_scope,
+                attachment_id=attachment.attachment_id,
+            )
+            if kind == "completed":
+                if existing_record is None:
+                    raise StaleAttachmentClaim("completed attachment missing document")
+                documents.append(existing_record)
+                continue
         outcome = await document_service.upload_document(
             session,
             storage=storage,
@@ -151,7 +326,16 @@ async def ingest_attachments(
             received_from=sender_email,
         )
         if outcome.record is not None:
-            documents.append(outcome.record)
+            record = outcome.record
+            if attachment_scope is not None and attachment.attachment_id:
+                await _link_attachment(
+                    session,
+                    tenant_id=tenant_id,
+                    scope=attachment_scope,
+                    attachment_id=attachment.attachment_id,
+                    document_id=record["id"],
+                )
+            documents.append(record)
     logger.info(
         "integration.ingested",
         tenant_id=str(tenant_id),

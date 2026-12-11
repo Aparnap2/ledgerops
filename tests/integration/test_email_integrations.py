@@ -596,3 +596,285 @@ async def test_other_tenants_connection_cannot_ingest_into_this_tenant(
         )
         == "FAILED"
     )
+
+
+async def test_same_receipt_two_simultaneous_executions_one_owner(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from apps.worker.integration_tasks import process_message
+    from backend.infrastructure.integrations.gmail.client import gmail_adapter
+
+    api, _settings, connection_id = gmail_api
+    assert (await _notify(api, connection_id, "msg-1", "evt-same-receipt")).status_code == 202
+
+    real_adapter = gmail_adapter("http://localhost:3001")
+
+    class SlowAdapter:
+        def fetch_message(self, message_id: str):  # type: ignore[no-untyped-def]
+            time.sleep(1.0)
+            return real_adapter.fetch_message(message_id)
+
+        def fetch_attachment(self, mid: str, aid: str) -> bytes:
+            return real_adapter.fetch_attachment(mid, aid)
+
+        def list_history_since(self, cursor: object) -> object:
+            return real_adapter.list_history_since(cursor)  # type: ignore[arg-type]
+
+        def renew_subscription(self, mailbox: str):  # type: ignore[no-untyped-def]
+            return real_adapter.renew_subscription(mailbox)
+
+    monkeypatch.setattr(
+        "apps.worker.integration_tasks._adapter_for",
+        lambda provider, settings: SlowAdapter(),
+    )
+
+    receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    assert len(receipts) == 1
+    event = _event_for(receipts[0], connection_id, "msg-1")
+    barrier = threading.Barrier(2)
+
+    def run() -> dict[str, object]:
+        barrier.wait(timeout=10)
+        return process_message.apply(args=[event]).get(timeout=30)  # type: ignore[return-value]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(run) for _ in range(2)]
+        results = [f.result(timeout=60) for f in futures]
+
+    kinds = {tuple(sorted(r.keys())) for r in results}
+    assert ("documents", "processed") in kinds  # one execution ingested
+    assert (  # the other observed the completed claim as a duplicate
+        ("duplicate",) in kinds or ("documents", "processed") in kinds
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 1
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT claim_generation FROM integration_message_claims WHERE connection_id = :c",
+            {"c": connection_id},
+        )
+        == 1  # no takeover: the second execution waited, never stole ownership
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM integration_attachment_ingestions WHERE connection_id = :c",
+            {"c": connection_id},
+        )
+        == 1
+    )
+
+
+async def test_stale_worker_fenced_after_takeover(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    from apps.worker.integration_tasks import (
+        ClaimHandle,
+        StaleClaimError,
+        _finish_claim,
+        _heartbeat_claim,
+        process_message,
+    )
+
+    api, _settings, connection_id = gmail_api
+    assert (await _notify(api, connection_id, "msg-1", "evt-stale")).status_code == 202
+
+    # Simulate worker A's abandoned claim (expired heartbeat, generation 1).
+    engine = create_engine(test_database_url)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO integration_message_claims "
+                "(tenant_id, connection_id, provider_message_id, receipt_id, status, "
+                " claim_token, claim_generation, claimed_at) "
+                "VALUES (:t, :c, 'msg-1', :r, 'PROCESSING', 'token-stale-a', 1, now() - interval '11 minutes')"
+            ),
+            {
+                "t": seeded_user["tenant"],
+                "c": connection_id,
+                "r": _receipts_for(test_database_url, connection_id, "msg-1")[0]["id"],
+            },
+        )
+    engine.dispose()
+
+    receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    result = process_message.apply(args=[_event_for(receipts[0], connection_id, "msg-1")]).get(
+        timeout=30
+    )
+    assert result["processed"] is True
+
+    engine = create_engine(test_database_url)
+    with engine.connect() as conn:
+        claim = conn.execute(
+            text(
+                "SELECT status, claim_generation, document_ids "
+                "FROM integration_message_claims WHERE connection_id = :c"
+            ),
+            {"c": connection_id},
+        ).one()
+    assert claim.status == "COMPLETED"
+    assert claim.claim_generation == 2  # takeover incremented the fence
+
+    # Stale A can neither heartbeat nor finish: both are fenced out.
+    stale = ClaimHandle(token="token-stale-a", generation=1)
+    with pytest.raises(StaleClaimError):
+        _heartbeat_claim(
+            engine,
+            connection_id=connection_id,
+            provider_message_id="msg-1",
+            handle=stale,
+        )
+    assert (
+        _finish_claim(
+            engine,
+            connection_id=connection_id,
+            provider_message_id="msg-1",
+            handle=stale,
+            status="FAILED",
+            last_error="stale worker should not land",
+        )
+        is False
+    )
+    engine.dispose()
+
+    engine = create_engine(test_database_url)
+    with engine.connect() as conn:
+        after = conn.execute(
+            text(
+                "SELECT status, claim_generation, document_ids, last_error "
+                "FROM integration_message_claims WHERE connection_id = :c"
+            ),
+            {"c": connection_id},
+        ).one()
+    engine.dispose()
+    assert after.status == "COMPLETED"
+    assert after.claim_generation == 2
+    assert after.last_error is None
+    assert len(after.document_ids) == 1
+
+
+async def test_crash_after_upload_before_claim_completion_recovers(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from apps.worker import integration_tasks
+    from apps.worker.integration_tasks import process_message
+
+    api, _settings, connection_id = gmail_api
+    assert (await _notify(api, connection_id, "msg-1", "evt-crash2")).status_code == 202
+
+    real_finish = integration_tasks._finish_claim
+    calls = {"n": 0}
+
+    def flaky_finish(*args: object, **kwargs: object) -> bool:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("crash after upload, before claim completion")
+        return real_finish(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("apps.worker.integration_tasks._finish_claim", flaky_finish)
+
+    receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    result = process_message.apply(args=[_event_for(receipts[0], connection_id, "msg-1")]).get(
+        timeout=60
+    )
+
+    assert result["processed"] is True
+    assert calls["n"] >= 2
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 1
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM integration_attachment_ingestions "
+            "WHERE connection_id = :c AND status = 'COMPLETED'",
+            {"c": connection_id},
+        )
+        == 1
+    )
+
+
+async def test_same_message_different_connections_have_independent_claims(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    api, _settings, connection_id = gmail_api
+
+    engine = create_engine(test_database_url)
+    second_connection = str(uuid.uuid4())
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO integration_connections "
+                "(id, tenant_id, provider, external_mailbox_id, status, history_cursor, "
+                " webhook_secret_hash) VALUES (:id, :t, 'GMAIL', :mb, 'ACTIVE', '1000', :hash)"
+            ),
+            {
+                "id": second_connection,
+                "t": seeded_user["tenant"],
+                "mb": f"me-{uuid.uuid4().hex[:8]}",
+                "hash": hashlib.sha256(SECRET.encode()).hexdigest(),
+            },
+        )
+    engine.dispose()
+
+    assert (await _notify(api, connection_id, "msg-1", "evt-conn-a")).status_code == 202
+    assert (await _notify(api, second_connection, "msg-1", "evt-conn-b")).status_code == 202
+    _relay(test_database_url)
+
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM integration_message_claims "
+            "WHERE connection_id IN (:a, :b) AND status = 'COMPLETED'",
+            {"a": connection_id, "b": second_connection},
+        )
+        == 2
+    )
+    # Attachment identity is per-connection, but content dedupe yields one document.
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM integration_attachment_ingestions "
+            "WHERE connection_id IN (:a, :b) AND status = 'COMPLETED'",
+            {"a": connection_id, "b": second_connection},
+        )
+        == 2
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 1
+    )

@@ -25,7 +25,13 @@ def parse_raw_email(raw: bytes, *, tenant_slug: str | None = None) -> ParsedInta
         if not filename:
             continue
         payload = cast(bytes, part.get_payload(decode=True) or b"")
-        attachments.append(Attachment(filename=filename, data=payload))
+        attachments.append(
+            Attachment(
+                filename=filename,
+                data=payload,
+                attachment_id=f"part-{len(attachments)}",
+            )
+        )
     return ParsedIntake(
         provider_message_id=message_id or f"imap-{abs(hash(raw)) & 0xFFFFFFFFFFFFFFFF:x}",
         sender_email=sender.strip().lower(),

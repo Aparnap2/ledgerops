@@ -85,6 +85,7 @@ class Attachment:
 
     filename: str
     data: bytes
+    attachment_id: str | None = None
 
 
 @dataclass(frozen=True)

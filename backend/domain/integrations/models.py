@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -134,7 +135,60 @@ class IntegrationMessageClaim(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="PROCESSING")
     document_ids: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default="[]")
     last_error: Mapped[str | None] = mapped_column(Text)
+    claim_token: Mapped[str | None] = mapped_column(Text)
+    claim_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     claimed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AttachmentIngestion(Base):
+    """One provider attachment's ingestion identity and resulting document."""
+
+    __tablename__ = "integration_attachment_ingestions"
+    __table_args__ = (
+        UniqueConstraint(
+            "connection_id",
+            "provider_message_id",
+            "provider_attachment_id",
+            name="uq_attachment_ingestions_identity",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "connection_id"],
+            ["integration_connections.tenant_id", "integration_connections.id"],
+            name="fv_attachment_ingestions_tenant_connection",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            name="fv_attachment_ingestions_tenant_document",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "status IN ('PROCESSING', 'COMPLETED', 'FAILED')",
+            name="ck_attachment_ingestions_status",
+        ),
+        Index("idx_attachment_ingestions_tenant", "tenant_id", "created_at"),
+    )
+
+    connection_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    provider_message_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    provider_attachment_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    document_id: Mapped[uuid.UUID | None] = mapped_column()
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="PROCESSING")
+    claim_token: Mapped[str | None] = mapped_column(Text)
+    claim_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
