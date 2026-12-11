@@ -4,9 +4,9 @@ Generated from a real Playwright run (e2e/review.spec.ts) against local
 Postgres/Redis/RustFS with the deterministic stub extractor and a
 synthetic invoice fixture. No live provider was involved.
 
-- Document: `a3877455-3172-415b-a950-35617052ce36`
-- Extraction: `9cc0b820-de40-4a4a-9138-7eadf309c1d2`
-- Validation run: `b108d8c7-e155-4beb-a9a9-4cffbe9f4ad2`
+- Document: `704049c9-ca3b-4310-9eb2-e4545be1b646`
+- Extraction: `3767466c-04b8-43db-bf05-23ca7f92d25f`
+- Validation run: `5594b660-d2de-4a8b-842e-405aba359bba`
 - Flow: upload -> intake -> classify -> extract -> validate ->
   correction (invoice_number) -> revalidation -> approval ->
   CSV export -> JSON export -> audit verification
@@ -22,22 +22,22 @@ synthetic invoice fixture. No live provider was involved.
 
 ## Audit actions observed
 
-- `export.downloaded` (USER, 2026-12-11T06:58:58.803455Z)
-- `export.completed` (USER, 2026-12-11T06:58:58.703776Z)
-- `export.downloaded` (USER, 2026-12-11T06:58:58.635117Z)
-- `document.status_changed` (USER, 2026-12-11T06:58:58.555918Z)
-- `export.completed` (USER, 2026-12-11T06:58:58.555918Z)
-- `document.status_changed` (USER, 2026-12-11T06:58:58.406351Z)
-- `document.approve` (USER, 2026-12-11T06:58:58.406351Z)
-- `document.validation_completed` (USER, 2026-12-11T06:58:58.189890Z)
-- `document.corrected` (USER, 2026-12-11T06:58:58.189890Z)
-- `document.downloaded` (USER, 2026-12-11T06:58:57.995858Z)
-- `document.validation_completed` (SYSTEM, 2026-12-11T06:58:56.807602Z)
-- `document.status_changed` (SYSTEM, 2026-12-11T06:58:56.802483Z)
-- `document.status_changed` (SYSTEM, 2026-12-11T06:58:56.795187Z)
-- `document.status_changed` (SYSTEM, 2026-12-11T06:58:56.772680Z)
-- `document.intake_started` (SYSTEM, 2026-12-11T06:58:56.717633Z)
-- `document.uploaded` (USER, 2026-12-11T06:58:51.704584Z)
+- `export.downloaded` (USER, 2026-12-11T07:14:03.751890Z)
+- `export.completed` (USER, 2026-12-11T07:14:03.651258Z)
+- `export.downloaded` (USER, 2026-12-11T07:14:03.582537Z)
+- `document.status_changed` (USER, 2026-12-11T07:14:03.490696Z)
+- `export.completed` (USER, 2026-12-11T07:14:03.490696Z)
+- `document.approve` (USER, 2026-12-11T07:14:03.306837Z)
+- `document.status_changed` (USER, 2026-12-11T07:14:03.306837Z)
+- `document.validation_completed` (USER, 2026-12-11T07:14:03.057520Z)
+- `document.corrected` (USER, 2026-12-11T07:14:03.057520Z)
+- `document.downloaded` (USER, 2026-12-11T07:14:02.819949Z)
+- `document.validation_completed` (SYSTEM, 2026-12-11T07:14:01.184738Z)
+- `document.status_changed` (SYSTEM, 2026-12-11T07:14:01.179154Z)
+- `document.status_changed` (SYSTEM, 2026-12-11T07:14:01.171993Z)
+- `document.status_changed` (SYSTEM, 2026-12-11T07:14:01.163369Z)
+- `document.intake_started` (SYSTEM, 2026-12-11T07:14:01.123594Z)
+- `document.uploaded` (USER, 2026-12-11T07:13:58.535558Z)
 
 Export verification: CSV and JSON downloads were read back in the test
 and asserted to contain the corrected invoice number and the approved

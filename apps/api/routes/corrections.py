@@ -14,11 +14,10 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
 
 from apps.api.auth.dependencies import DbSession, TenantContext, require
-from apps.api.idempotency import claim, store
+from apps.api.idempotency import claim
 from apps.api.schemas.corrections import CorrectionCreateRequest, CorrectionOut
 from backend.application.policies import Permission
 from backend.application.use_cases.corrections.service import create_correction
-from backend.infrastructure.database.session import set_tenant_context, set_user_context
 
 router = APIRouter(prefix="/api/documents", tags=["corrections"])
 
@@ -54,6 +53,8 @@ async def create_document_correction(
     if replay is not None:
         return JSONResponse(status_code=replay.status_code, content=replay.body)
 
+    # The service completes the idempotency claim inside its own single
+    # transaction (correction + revalidation + transitions commit together).
     record = await create_correction(
         session,
         tenant_id=context.tenant_id,
@@ -63,21 +64,6 @@ async def create_document_correction(
         extraction_id=payload.extraction_id,
         field_name=payload.field_name,
         value=payload.value,
+        idempotency_key=request.headers.get("Idempotency-Key"),
     )
-    out = CorrectionOut.model_validate(record)
-
-    # The service commits (auto-resolve steps / document transition /
-    # explicit commit), which drops the transaction-local tenant
-    # context; restore it before completing the idempotency claim.
-    await set_user_context(session, context.user_id)
-    await set_tenant_context(session, context.tenant_id)
-    await store(
-        request,
-        session,
-        tenant_id=context.tenant_id,
-        operation=OPERATION,
-        status_code=status.HTTP_201_CREATED,
-        body=out.model_dump(mode="json"),
-    )
-    await session.commit()
-    return out
+    return CorrectionOut.model_validate(record)

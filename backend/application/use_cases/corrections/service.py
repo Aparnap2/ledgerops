@@ -9,15 +9,22 @@ extraction -- while replicating its persistence steps (validation run,
 one idempotent exception per issue, validation-completed audit) by
 calling the same exported helpers.
 
-Atomicity boundary: the correction row, validation run, exceptions and
-audits are written in the caller's transaction. Auto-resolving fixed
-exceptions goes through ``transition_exception``, which commits per step
-(committing everything pending at that point), and the final document
-transition commits the remainder. When no document transition is needed
-the service commits explicitly at the end. A failure mid auto-resolve
-can therefore leave the correction + revalidation persisted while the
-status transition has not run; the correction is still the source of
-truth and a retry is a new correction row.
+Atomicity boundary: the WHOLE correction operation — ledger insert,
+revalidation run, exception creation/auto-resolution, approval
+invalidation, document status transition, idempotency completion and
+all audit events — commits or rolls back as ONE database transaction.
+Exception transitions participate via ``commit=False``; the final
+document transition (or the explicit commit when the status does not
+change) is the single commit point. A failure at any step rolls back
+every effect, and a retry with the same idempotency key starts clean.
+
+Version semantics: ``document_versions`` tracks uploaded SOURCE FILE
+versions only (one per upload). A correction does NOT create a document
+version; it appends an immutable ``document_corrections`` entry against
+the source extraction. The effective corrected data is defined as the
+source extraction with all of its corrections replayed in order — that
+effective extraction is what revalidation runs on and what an approval
+snapshot pins (with ``corrections_applied`` listing the ledger ids).
 """
 
 import json
@@ -38,6 +45,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.application.services import audit
+from backend.application.services import idempotency as idem
 from backend.application.services.audit import json_safe
 from backend.application.services.document_transitions import transition_document
 from backend.application.services.exceptions import (
@@ -50,7 +58,6 @@ from backend.application.services.exceptions import (
 )
 from backend.domain.exceptions.state_machine import ExceptionStatus
 from backend.domain.workflows.state_machine import DocumentStatus, TransitionContext
-from backend.infrastructure.database.session import set_tenant_context, set_user_context
 from backend.infrastructure.errors import AppError
 from backend.validation.registry import ValidationContext
 from backend.validation.rules import build_default_engine
@@ -179,19 +186,6 @@ def _typed_value(field_name: str, json_value: Any) -> Any:
     return str(json_value)
 
 
-async def _restore_context(
-    session: AsyncSession, *, tenant_id: uuid.UUID, actor_id: uuid.UUID
-) -> None:
-    """Re-apply transaction-local tenant/user context after a commit.
-
-    ``transition_exception`` and ``transition_document`` commit, which
-    ends the transaction that carried the ``set_config(..., true)``
-    context; without this the next statement would run unscoped under RLS.
-    """
-    await set_user_context(session, actor_id)
-    await set_tenant_context(session, tenant_id)
-
-
 async def _supersede_approvals(
     session: AsyncSession,
     *,
@@ -253,6 +247,7 @@ async def create_correction(
     extraction_id: uuid.UUID,
     field_name: str,
     value: Any,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Append one immutable correction and revalidate the document.
 
@@ -567,8 +562,8 @@ async def create_correction(
                 actor_id=actor_id,
                 exception_id=exception_id,
                 target=ExceptionStatus.IN_PROGRESS,
+                commit=False,
             )
-            await _restore_context(session, tenant_id=tenant_id, actor_id=actor_id)
         await transition_exception(
             session,
             tenant_id=tenant_id,
@@ -576,8 +571,8 @@ async def create_correction(
             exception_id=exception_id,
             target=ExceptionStatus.RESOLVED,
             note=note,
+            commit=False,
         )
-        await _restore_context(session, tenant_id=tenant_id, actor_id=actor_id)
 
     await _supersede_approvals(
         session,
@@ -586,6 +581,19 @@ async def create_correction(
         document_id=document_id,
         correction_id=correction_id,
     )
+
+    if idempotency_key:
+        # Completed inside this transaction: the claim, correction,
+        # revalidation, exceptions, invalidation, idempotency completion
+        # and the status transition below commit or roll back together.
+        await idem.complete(
+            session,
+            tenant_id=tenant_id,
+            operation="document.correction",
+            key=idempotency_key,
+            status_code=201,
+            body=correction,
+        )
 
     target: DocumentStatus | None = None
     if was_status == DocumentStatus.APPROVED.value or (

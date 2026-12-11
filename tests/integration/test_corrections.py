@@ -554,3 +554,196 @@ async def test_correction_on_approved_document_returns_to_review(
             {"id": approval_id},
         )
         assert rows[0]["superseded_at"] is not None
+
+
+async def test_correction_rolls_back_when_auto_resolve_fails(
+    corrections_env: tuple[AsyncClient, Settings],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    tmp_path: Path,
+    eager: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.application.use_cases.corrections import service as corrections_service
+
+    api, _settings = corrections_env
+    seeded = await _seed_review_document(api, seeded_user, test_database_url, tmp_path)
+    corrections_before = _corrections(
+        test_database_url, seeded_user["tenant"], seeded["document_id"]
+    )
+    runs_before = _rows(
+        test_database_url,
+        "SELECT count(*) AS n FROM validation_runs WHERE document_id = :doc",
+        {"doc": seeded["document_id"]},
+    )[0]["n"]
+
+    real_transition = corrections_service.transition_exception
+    calls = {"n": 0}
+
+    async def flaky_transition(*args: object, **kwargs: object) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("auto-resolve exploded")
+        return await real_transition(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(corrections_service, "transition_exception", flaky_transition)
+
+    response = await _correct(
+        api,
+        document_id=seeded["document_id"],
+        extraction_id=seeded["extraction_id"],
+        field_name="grand_total",
+        value={"amount": "118.00", "currency": "INR"},
+        idempotency_key="corr-fault-autoresolve",
+    )
+    assert response.status_code == 500, response.text
+
+    # Everything rolled back: no correction, no new validation run,
+    # exception still OPEN, document unchanged.
+    assert _corrections(test_database_url, seeded_user["tenant"], seeded["document_id"]) == (
+        corrections_before
+    )
+    assert (
+        _rows(
+            test_database_url,
+            "SELECT count(*) AS n FROM validation_runs WHERE document_id = :doc",
+            {"doc": seeded["document_id"]},
+        )[0]["n"]
+        == runs_before
+    )
+    exceptions = _rows(
+        test_database_url,
+        "SELECT status FROM exceptions WHERE document_id = :doc",
+        {"doc": seeded["document_id"]},
+    )
+    assert {row["status"] for row in exceptions} == {"OPEN"}
+    documents = _rows(
+        test_database_url,
+        "SELECT status FROM documents WHERE id = :id",
+        {"id": seeded["document_id"]},
+    )
+    assert documents[0]["status"] == "REVIEW_REQUIRED"
+
+    # Retry with the same idempotency key completes exactly once.
+    monkeypatch.setattr(corrections_service, "transition_exception", real_transition)
+    retry = await _correct(
+        api,
+        document_id=seeded["document_id"],
+        extraction_id=seeded["extraction_id"],
+        field_name="grand_total",
+        value={"amount": "118.00", "currency": "INR"},
+        idempotency_key="corr-fault-autoresolve",
+    )
+    assert retry.status_code == 201, retry.text
+    assert (
+        len(_corrections(test_database_url, seeded_user["tenant"], seeded["document_id"]))
+        == len(corrections_before) + 1
+    )
+
+
+async def test_correction_rolls_back_when_final_transition_fails(
+    corrections_env: tuple[AsyncClient, Settings],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    tmp_path: Path,
+    eager: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.application.use_cases.corrections import service as corrections_service
+
+    api, _settings = corrections_env
+    seeded = await _seed_review_document(api, seeded_user, test_database_url, tmp_path)
+    # Start APPROVED so the correction must drive a document transition
+    # (APPROVED -> REVIEW_REQUIRED), reaching the patched code path.
+    _execute(
+        test_database_url,
+        "UPDATE documents SET status = 'APPROVED' WHERE id = :id",
+        {"id": seeded["document_id"]},
+    )
+
+    async def boom(*_args: object, **_kwargs: object) -> Any:
+        raise RuntimeError("final transition exploded")
+
+    monkeypatch.setattr(corrections_service, "transition_document", boom)
+
+    response = await _correct(
+        api,
+        document_id=seeded["document_id"],
+        extraction_id=seeded["extraction_id"],
+        field_name="grand_total",
+        value={"amount": "118.00", "currency": "INR"},
+        idempotency_key="corr-fault-transition",
+    )
+    assert response.status_code == 500, response.text
+
+    assert _corrections(test_database_url, seeded_user["tenant"], seeded["document_id"]) == []
+    exceptions = _rows(
+        test_database_url,
+        "SELECT status FROM exceptions WHERE document_id = :doc",
+        {"doc": seeded["document_id"]},
+    )
+    assert {row["status"] for row in exceptions} == {"OPEN"}
+    documents = _rows(
+        test_database_url,
+        "SELECT status FROM documents WHERE id = :id",
+        {"id": seeded["document_id"]},
+    )
+    assert documents[0]["status"] == "APPROVED"
+
+
+async def test_version_semantics_bundle_and_snapshot_pin_effective_data(
+    corrections_env: tuple[AsyncClient, Settings],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    tmp_path: Path,
+    eager: None,
+) -> None:
+    api, _settings = corrections_env
+    seeded = await _seed_review_document(api, seeded_user, test_database_url, tmp_path)
+
+    corrected = await _correct(
+        api,
+        document_id=seeded["document_id"],
+        extraction_id=seeded["extraction_id"],
+        field_name="invoice_number",
+        value="INV-CORRECTED-1",
+        idempotency_key="corr-version-semantics",
+    )
+    assert corrected.status_code == 201, corrected.text
+    correction_id = corrected.json()["id"]
+
+    bundle = await api.get(f"/api/documents/{seeded['document_id']}/review-bundle")
+    assert bundle.status_code == 200, bundle.text
+    body = bundle.json()
+    # document_versions tracks the uploaded SOURCE FILE only: still v1.
+    assert body["version"]["version_number"] == 1
+    # Original extraction is retained unchanged...
+    assert body["extraction"]["extracted_data"]["invoice_number"]["value"] == "INV-1001"
+    # ...and corrections are ledger entries against it.
+    assert [c["id"] for c in body["corrections"]] == [correction_id]
+
+    # Approving after fixing the missing grand_total pins the EFFECTIVE data.
+    fixed = await _correct(
+        api,
+        document_id=seeded["document_id"],
+        extraction_id=seeded["extraction_id"],
+        field_name="grand_total",
+        value={"amount": "118.00", "currency": "INR"},
+        idempotency_key="corr-version-fix-total",
+    )
+    assert fixed.status_code == 201, fixed.text
+
+    approval = await api.post(
+        f"/api/documents/{seeded['document_id']}/approvals",
+        json={
+            "decision": "APPROVE",
+            "expected_extraction_id": seeded["extraction_id"],
+        },
+        headers={"Idempotency-Key": "corr-version-approve"},
+    )
+    assert approval.status_code == 201, approval.text
+    snapshot = approval.json()["approved_data"]
+    assert snapshot["extraction"]["invoice_number"]["value"] == "INV-CORRECTED-1"
+    assert snapshot["extraction"]["grand_total"]["value"]["amount"] == "118.00"
+    assert correction_id in snapshot["corrections_applied"]
+    assert snapshot["document_version_id"] == body["version"]["id"]

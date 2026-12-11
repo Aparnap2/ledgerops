@@ -205,8 +205,13 @@ async def transition_exception(
     target: ExceptionStatus | str,
     note: str | None = None,
     assignee_id: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
-    """Move one exception to ``target`` and audit before/after; commits."""
+    """Move one exception to ``target`` and audit before/after.
+
+    Commits by default; pass ``commit=False`` to participate in the
+    caller's transaction (the correction flow's atomic boundary).
+    """
     target_status = _coerce_status(target)
     if target_status is None:
         raise AppError(
@@ -277,7 +282,8 @@ async def transition_exception(
             ),
         },
     )
-    await session.commit()
+    if commit:
+        await session.commit()
 
     logger.info(
         "exception.status_changed",
