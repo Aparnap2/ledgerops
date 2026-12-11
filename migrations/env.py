@@ -13,6 +13,7 @@ from backend.domain.checklists import models as checklist_models  # noqa: F401
 from backend.domain.clients import models as client_models  # noqa: F401
 from backend.domain.documents import models as document_models  # noqa: F401
 from backend.domain.exceptions import models as exception_models  # noqa: F401
+from backend.domain.followups import models as followup_models  # noqa: F401
 from backend.domain.idempotency import models as idempotency_models  # noqa: F401
 from backend.domain.identity import models as identity_models  # noqa: F401
 from backend.domain.integrations import models as integration_models  # noqa: F401
