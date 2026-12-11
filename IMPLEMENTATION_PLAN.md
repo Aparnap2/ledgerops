@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 49
-- Completed: 21
-- Remaining: 28
+- Completed: 25
+- Remaining: 24
 - Current milestone: M1 — Document infrastructure
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -475,12 +475,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** multi-page fixture preserves page numbers on every field; scanned image produces text.
 - **Phase:** INTEGRATION · **Deps:** T-2.3
 
-### T-2.5 — Real AI adapter + version registry — ⏳ TODO
+### T-2.5 — Real AI adapter + version registry — ⏸ DEFERRED to Gate V (founder decision; stub-only until then)
 - **Scope:** chosen vendor adapter (vision), structured-output enforcement, timeout/circuit breaker, cost+latency capture, model/prompt registry rows.
 - **Accept:** contract test against a recorded cassette; provider timeout degrades to retry then explicit FAILED; no key in logs.
 - **Phase:** CONTRACT · **Deps:** T-2.3
 
-### T-2.6 — Evaluation harness (gold set) — ⏳ TODO
+### T-2.6 — Evaluation harness (gold set) — ✅ DONE
 - **Scope:** `evals/` dataset loader, per-field metrics (exact match, date, amount, GSTIN, line items, evidence coverage, false/missed exception). Separate command; never in the dev loop.
 - **Accept:** `uv run python -m evals.run --dataset gold-v1` produces per-field report; CI job is nightly/manual only.
 - **Phase:** EVAL · **Deps:** T-2.5
