@@ -395,7 +395,7 @@ async def test_approved_csv_export_succeeds_neutralizes_and_exports_document(
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["status"] == "SUCCEEDED"
-    assert body["format"] == "CSV"
+    assert body["export_format"] == "CSV"
     assert body["document_id"] == seeded["document_id"]
     assert body["approval_id"] == seeded["approval_id"]
     assert len(body["content_hash"]) == 64
@@ -451,14 +451,8 @@ async def test_json_export_is_deterministic_for_same_snapshot(
     assert parsed["extraction_id"] == seeded["extraction_id"]
     assert _document_status(test_database_url, seeded["document_id"]) == "EXPORTED"
 
-    # A second operator export of the same approved snapshot: reset the
-    # document to APPROVED (owner SQL) since a fresh key on an EXPORTED
-    # document is correctly refused by the service.
-    _owner_execute(
-        test_database_url,
-        "UPDATE documents SET status = 'APPROVED' WHERE id = :id",
-        {"id": seeded["document_id"]},
-    )
+    # A second export of the same approved snapshot while the document is
+    # already EXPORTED: the live approval still authorizes a new format/job.
     second = await api.post(
         url,
         json={"format": "JSON"},

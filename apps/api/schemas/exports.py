@@ -1,14 +1,13 @@
 """Export request/response schemas (T-4.4).
 
-The wire field is ``format``; the ``exports`` table column (and therefore the
-service dict) is ``export_format``, aliased here on the response model.
+The wire field is ``export_format``, matching the ``exports`` table column.
 """
 
 import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class ExportCreateRequest(BaseModel):
@@ -28,7 +27,7 @@ class ExportOut(BaseModel):
     id: uuid.UUID
     document_id: uuid.UUID
     approval_id: uuid.UUID
-    format: Literal["CSV", "JSON"] = Field(alias="export_format")
+    export_format: Literal["CSV", "JSON"]
     status: str
     content_hash: str | None
     storage_key: str | None

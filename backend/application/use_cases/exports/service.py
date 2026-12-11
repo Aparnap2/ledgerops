@@ -322,7 +322,13 @@ async def create_export(
         document_id=document_id,
         approval_id=approval_id,
     )
-    if document_status != DocumentStatus.APPROVED.value:
+    if document_status not in (
+        DocumentStatus.APPROVED.value,
+        DocumentStatus.EXPORTED.value,
+    ):
+        # EXPORTED is allowed: a second format of the same live approval is
+        # a legitimate new export job (the approval check above already
+        # guarantees a non-superseded APPROVE snapshot exists).
         raise AppError(
             "APPROVAL_REQUIRED",
             "Document has no valid approval for export.",
@@ -457,17 +463,21 @@ async def create_export(
 
     # Commits this transaction (export row + audits + idempotency) together
     # with the APPROVED -> EXPORTED transition and its status_changed audit.
-    await transition_document(
-        session,
-        tenant_id=tenant_id,
-        actor=TransitionContext(
-            actor_id=actor_id,
-            actor_type="USER",
-            role=actor_role,
-        ),
-        document_id=document_id,
-        target=DocumentStatus.EXPORTED,
-    )
+    # An already-EXPORTED document keeps its state; just commit.
+    if document_status == DocumentStatus.APPROVED.value:
+        await transition_document(
+            session,
+            tenant_id=tenant_id,
+            actor=TransitionContext(
+                actor_id=actor_id,
+                actor_type="USER",
+                role=actor_role,
+            ),
+            document_id=document_id,
+            target=DocumentStatus.EXPORTED,
+        )
+    else:
+        await session.commit()
 
     logger.info(
         "export.completed",

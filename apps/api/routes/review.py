@@ -249,7 +249,8 @@ async def get_review_bundle(
             await session.execute(
                 text(
                     "SELECT actor_type, actor_id, action, before_data, after_data, created_at "
-                    "FROM audit_events WHERE tenant_id = :t AND resource_id = :rid "
+                    "FROM audit_events WHERE tenant_id = :t AND (resource_id = :rid "
+                    "OR resource_id IN (SELECT id FROM exports WHERE tenant_id = :t AND document_id = :rid)) "
                     "ORDER BY created_at DESC, id DESC LIMIT 100"
                 ),
                 {"t": str(tenant_id), "rid": str(document_id)},
