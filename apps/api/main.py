@@ -13,6 +13,7 @@ from apps.api.middleware.csrf import OriginGuardMiddleware
 from apps.api.middleware.request_context import RequestContextMiddleware
 from apps.api.routes.approvals import router as approvals_router
 from apps.api.routes.auth import router as auth_router
+from apps.api.routes.checklists import router as checklists_router
 from apps.api.routes.clients import router as clients_router
 from apps.api.routes.corrections import router as corrections_router
 from apps.api.routes.documents import router as documents_router
@@ -90,7 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(members_router)
     app.include_router(review_router)
     app.include_router(tasks_router)
-    # ROUTE-AUTO-CHECKLISTS
+    app.include_router(checklists_router)
     # ROUTE-AUTO-AUDIT
     # ROUTE-AUTO-DASHBOARD
 
