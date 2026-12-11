@@ -271,11 +271,15 @@ async def patch_exception(
             status_code=403,
         )
 
-    record: dict[str, Any] | None = None
+    # Read visibility applies to every PATCH (even empty/null-field ones):
+    # another user's assigned exception answers 404 here exactly as on GET.
+    record: dict[str, Any] = await _load_exception(
+        session, tenant_id=context.tenant_id, exception_id=exception_id
+    )
+    _assert_can_read(context, record)
     if wants_status or wants_assign:
-        # Assigned-only authorization applies to PATCH status changes exactly
-        # as to resolve/dismiss — checked before any mutation lands.
-        record = await _load_checked_exception(session, context=context, exception_id=exception_id)
+        # Assigned-only authorization for mutations, before anything lands.
+        _assert_assigned_can_act(context, record)
     if wants_assign and new_assignee_id is not None:
         record = await assign_exception(
             session,
@@ -293,10 +297,6 @@ async def patch_exception(
             exception_id=exception_id,
             target=target_status,
             note=payload.resolution_note,
-        )
-    if record is None:
-        record = await _load_exception(
-            session, tenant_id=context.tenant_id, exception_id=exception_id
         )
     return ExceptionOut.model_validate(record)
 

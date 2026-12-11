@@ -308,6 +308,12 @@ async def patch_task(
     current = await _load_task(
         session, tenant_id=context.tenant_id, task_id=task_id, for_update=True
     )
+    if not _is_manager(context):
+        # Same read policy as GET detail — applies even to an empty PATCH,
+        # so mutation endpoints can never leak another user's task.
+        assignee = current.get("assignee_id")
+        if assignee is not None and uuid.UUID(str(assignee)) != context.user_id:
+            raise AppError("NOT_FOUND", "Task not found.", status_code=404)
 
     fields = payload.model_fields_set
     new_assignee_id = payload.assignee_id

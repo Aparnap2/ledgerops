@@ -363,11 +363,13 @@ async def test_patch_edits_require_assignee_or_manager(
     task = await _create_task(api_client, title="Owner's task", assignee_id=firm["user"])
 
     await _as_bookkeeper(api_client, firm)
+    # Visibility precedes edit/status permission checks: another user's
+    # assigned task is a 404 here, exactly as on GET detail.
     refused = await api_client.patch(f"/api/tasks/{task['id']}", json={"title": "Bookkeeper edit"})
-    assert refused.status_code == 403, refused.text
+    assert refused.status_code == 404, refused.text
 
     transition_refused = await _patch_status(api_client, task["id"], "IN_PROGRESS")
-    assert transition_refused.status_code == 403, transition_refused.text
+    assert transition_refused.status_code == 404, transition_refused.text
 
     await _as_owner(api_client, firm)
     edited = await api_client.patch(f"/api/tasks/{task['id']}", json={"title": "Renamed by owner"})
@@ -465,3 +467,28 @@ async def test_task_read_visibility_non_manager_sees_own_and_unassigned_only(
         mine["id"],
         unassigned["id"],
     }
+
+
+async def test_empty_and_null_patch_by_non_assignee_are_404_and_unchanged(
+    api_client: AsyncClient, firm: dict[str, Any], test_database_url: URL
+) -> None:
+    await _as_owner(api_client, firm)
+    theirs = await _create_task(api_client, title="Owner only task", assignee_id=firm["user"])
+
+    await _as_bookkeeper(api_client, firm)
+    empty = await api_client.patch(f"/api/tasks/{theirs['id']}", json={})
+    assert empty.status_code == 404, empty.text
+    assert theirs["id"] not in empty.text
+
+    null_fields = await api_client.patch(
+        f"/api/tasks/{theirs['id']}",
+        json={"status": None, "assignee_id": None, "title": None},
+    )
+    assert null_fields.status_code == 404, null_fields.text
+    assert theirs["id"] not in null_fields.text
+
+    await _as_owner(api_client, firm)
+    after = await api_client.get(f"/api/tasks/{theirs['id']}")
+    assert after.status_code == 200
+    assert after.json()["status"] == "TODO"
+    assert after.json()["title"] == "Owner only task"
