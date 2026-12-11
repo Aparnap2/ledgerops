@@ -536,22 +536,22 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M4 — Human operations (review, correction, approval, export)
 
-### T-4.1 — Review bundle API — ⏳ TODO
+### T-4.1 — Review bundle API — 🔄 IN PROGRESS (delegated)
 - **Scope:** single endpoint returning document, version, extraction + per-field evidence, validation run, open exceptions, prior corrections, client/period.
 - **Accept:** reviewer sees evidence for each field; bookkeeper role gets read scoped to assignment.
 - **Phase:** CONTRACT · **Deps:** T-3.5,T-2.3
 
-### T-4.2 — Correction flow — ⏳ TODO
+### T-4.2 — Correction flow — 🔄 IN PROGRESS (delegated)
 - **Scope:** correct fields → new `document_versions`/correction record (immutable history), re-run extraction validation on corrected data, audit before/after, invalidate stale approvals.
 - **Accept:** corrections are additive; original extraction retained; approved doc returns to REVIEW_REQUIRED on correction.
 - **Phase:** INTEGRATION · **Deps:** T-4.1,T-3.4
 
-### T-4.3 — Approval — ⏳ TODO
+### T-4.3 — Approval — 🔄 IN PROGRESS (delegated)
 - **Scope:** `POST /documents/{id}/approvals` with APPROVE/REJECT/RETURN; permission + optimistic concurrency (version/etag); immutable approval + approved snapshot; audit.
 - **Accept:** bookkeeper 403; stale version 409; already-approved silent change rejected; every decision audited.
 - **Phase:** INTEGRATION · **Deps:** T-4.2,T-0.6
 
-### T-4.4 — Export — ⏳ TODO **← vertical slice gate**
+### T-4.4 — Export — 🔄 IN PROGRESS (delegated) **← vertical slice gate**
 - **Scope:** approval-gated export job; immutable snapshot + hash; CSV and JSON; idempotency key; status PENDING→SUCCEEDED/FAILED; only mark EXPORTED after success.
 - **Accept:** unapproved export 403; duplicate request → one export; storage failure leaves APPROVED + explicit error.
 - **Phase:** INTEGRATION · **Deps:** T-4.3,T-1.1
