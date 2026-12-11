@@ -556,6 +556,341 @@ export interface paths {
         patch: operations["patch_task_api_tasks__task_id__patch"];
         trace?: never;
     };
+    "/api/checklists/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Checklist Templates */
+        get: operations["list_checklist_templates_api_checklists_templates_get"];
+        put?: never;
+        /** Create Checklist Template */
+        post: operations["create_checklist_template_api_checklists_templates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/checklists/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Checklist Template */
+        get: operations["get_checklist_template_api_checklists_templates__template_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/checklists/clients/{client_id}/instantiate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Instantiate Client Checklist */
+        post: operations["instantiate_client_checklist_api_checklists_clients__client_id__instantiate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/checklists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Client Checklists */
+        get: operations["list_client_checklists_api_checklists_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/checklists/{checklist_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Client Checklist */
+        get: operations["get_client_checklist_api_checklists__checklist_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/checklists/{checklist_id}/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Checklist Item */
+        patch: operations["patch_checklist_item_api_checklists__checklist_id__items__item_id__patch"];
+        trace?: never;
+    };
+    "/api/checklists/{checklist_id}/items/{item_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link Checklist Evidence */
+        post: operations["link_checklist_evidence_api_checklists__checklist_id__items__item_id__evidence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/checklists/{checklist_id}/items/{item_id}/evidence/{evidence_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Checklist Evidence */
+        delete: operations["delete_checklist_evidence_api_checklists__checklist_id__items__item_id__evidence__evidence_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audit/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit Events
+         * @description List this tenant's audit events, newest first, with optional filters.
+         *
+         *     ``from`` is inclusive and ``to`` is exclusive, so adjacent windows
+         *     neither overlap nor leave a gap.
+         */
+        get: operations["list_audit_events_api_audit_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dashboard/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dashboard Summary Route
+         * @description Tenant-scoped dashboard aggregates as of now.
+         */
+        get: operations["get_dashboard_summary_route_api_dashboard_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Follow Up Endpoint */
+        get: operations["list_follow_up_endpoint_api_follow_ups_get"];
+        put?: never;
+        /** Create Follow Up Endpoint */
+        post: operations["create_follow_up_endpoint_api_follow_ups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/follow-ups/{follow_up_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Follow Up Endpoint */
+        get: operations["get_follow_up_endpoint_api_follow_ups__follow_up_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/follow-ups/{follow_up_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Follow Up Endpoint */
+        post: operations["approve_follow_up_endpoint_api_follow_ups__follow_up_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/follow-ups/{follow_up_id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Follow Up Endpoint */
+        post: operations["send_follow_up_endpoint_api_follow_ups__follow_up_id__send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/follow-ups/{follow_up_id}/delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Delivery Endpoint */
+        post: operations["record_delivery_endpoint_api_follow_ups__follow_up_id__delivery_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/follow-ups/{follow_up_id}/response": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Response Endpoint */
+        post: operations["record_response_endpoint_api_follow_ups__follow_up_id__response_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/follow-ups/{follow_up_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close Follow Up Endpoint */
+        post: operations["close_follow_up_endpoint_api_follow_ups__follow_up_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metrics/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Metric Snapshots */
+        get: operations["list_metric_snapshots_api_metrics_snapshots_get"];
+        put?: never;
+        /** Create Metric Snapshot */
+        post: operations["create_metric_snapshot_api_metrics_snapshots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metrics/snapshots/{snapshot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Metric Snapshot */
+        get: operations["get_metric_snapshot_api_metrics_snapshots__snapshot_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -683,6 +1018,52 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * AuditEventOut
+         * @description One audit event as returned by the audit search API.
+         */
+        AuditEventOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Tenant Id
+             * Format: uuid
+             */
+            tenant_id: string;
+            /** Actor Type */
+            actor_type: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /** Action */
+            action: string;
+            /** Resource Type */
+            resource_type: string;
+            /**
+             * Resource Id
+             * Format: uuid
+             */
+            resource_id: string;
+            /** Before Data */
+            before_data: {
+                [key: string]: unknown;
+            } | null;
+            /** After Data */
+            after_data: {
+                [key: string]: unknown;
+            } | null;
+            /** Request Id */
+            request_id: string | null;
+            /** Correlation Id */
+            correlation_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** Body_upload_document_api_documents_post */
         Body_upload_document_api_documents_post: {
             /**
@@ -699,6 +1080,187 @@ export interface components {
             period_id?: string | null;
             /** Document Type */
             document_type?: string | null;
+        };
+        /**
+         * ChecklistDetailOut
+         * @description A checklist instance with merged items and its readiness block.
+         */
+        ChecklistDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Period Id */
+            period_id: string | null;
+            /**
+             * Template Id
+             * Format: uuid
+             */
+            template_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            readiness: components["schemas"]["ReadinessOut"];
+            /** Items */
+            items?: components["schemas"]["ChecklistItemOut"][];
+        };
+        /**
+         * ChecklistItemEvidenceOut
+         * @description Nested evidence link inside a checklist item detail row.
+         */
+        ChecklistItemEvidenceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Linked By */
+            linked_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * ChecklistItemOut
+         * @description One instance item merged with its template-item fields and evidence.
+         */
+        ChecklistItemOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Checklist Id
+             * Format: uuid
+             */
+            checklist_id: string;
+            /**
+             * Template Item Id
+             * Format: uuid
+             */
+            template_item_id: string;
+            /** Status */
+            status: string;
+            /** Reviewed By */
+            reviewed_by: string | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+            /** Waived Reason */
+            waived_reason: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Name */
+            name: string;
+            /** Required */
+            required: boolean;
+            /** Document Types */
+            document_types: string[];
+            /** Condition */
+            condition: string | null;
+            /** Sequence */
+            sequence: number;
+            /** Evidence Document Ids */
+            evidence_document_ids?: string[];
+            /** Evidence */
+            evidence?: components["schemas"]["ChecklistItemEvidenceOut"][];
+        };
+        /**
+         * ChecklistItemStatus
+         * @description Lifecycle of one instance item (mirrors the migration 0026 CHECK).
+         * @enum {string}
+         */
+        ChecklistItemStatus: "NOT_REQUESTED" | "REQUESTED" | "RECEIVED" | "UNDER_REVIEW" | "ACCEPTED" | "REJECTED" | "WAIVED";
+        /**
+         * ChecklistOut
+         * @description One client checklist instance with its readiness summary.
+         */
+        ChecklistOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Period Id */
+            period_id: string | null;
+            /**
+             * Template Id
+             * Format: uuid
+             */
+            template_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            readiness: components["schemas"]["ReadinessOut"];
+        };
+        /**
+         * ChecklistTemplateOut
+         * @description A checklist template together with its items.
+         */
+        ChecklistTemplateOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string | null;
+            /** Is Default */
+            is_default: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Items */
+            items?: components["schemas"]["TemplateItemOut"][];
         };
         /** ClientCreate */
         ClientCreate: {
@@ -748,6 +1310,23 @@ export interface components {
             updated_at: string;
         };
         /**
+         * ClientReadiness
+         * @description Mandatory-item readiness aggregated over one client's checklists.
+         */
+        ClientReadiness: {
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Mandatory Total */
+            mandatory_total: number;
+            /** Mandatory Satisfied */
+            mandatory_satisfied: number;
+            /** Percent Satisfied */
+            percent_satisfied: number | null;
+        };
+        /**
          * ClientSummaryOut
          * @description Client context for the review workspace (no tenant-internal fields).
          */
@@ -784,6 +1363,17 @@ export interface components {
             } | null;
         };
         /**
+         * CloseRequest
+         * @description Close a follow-up against the document that satisfied it.
+         */
+        CloseRequest: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+        };
+        /**
          * CorrectionCreateRequest
          * @description One immutable correction; ``value`` is validated per field type.
          */
@@ -797,6 +1387,34 @@ export interface components {
             field_name: string;
             /** Value */
             value: unknown;
+        };
+        /**
+         * DashboardSummary
+         * @description The frozen ``GET /api/dashboard/summary`` response shape.
+         */
+        DashboardSummary: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            documents: components["schemas"]["DocumentsSummary"];
+            /** Awaiting Review */
+            awaiting_review: number;
+            open_exceptions: components["schemas"]["OpenExceptionsSummary"];
+            /** Overdue Tasks */
+            overdue_tasks: number;
+            /** Client Readiness */
+            client_readiness: components["schemas"]["ClientReadiness"][];
+            processing: components["schemas"]["ProcessingSummary"];
+        };
+        /**
+         * DeliveryRequest
+         * @description Provider delivery callback for one follow-up.
+         */
+        DeliveryRequest: {
+            /** Provider Message Id */
+            provider_message_id: string;
         };
         /**
          * DismissRequest
@@ -900,6 +1518,61 @@ export interface components {
              * @default false
              */
             duplicate: boolean;
+        };
+        /**
+         * DocumentsSummary
+         * @description Document counts for the tenant, every status present.
+         */
+        DocumentsSummary: {
+            /** Total */
+            total: number;
+            /** By Status */
+            by_status: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * EvidenceLinkRequest
+         * @description Link an existing document as evidence for a checklist item.
+         */
+        EvidenceLinkRequest: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+        };
+        /**
+         * EvidenceOut
+         * @description One document linked as evidence for a checklist item.
+         */
+        EvidenceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Checklist Id */
+            checklist_id?: string | null;
+            /**
+             * Checklist Item Id
+             * Format: uuid
+             */
+            checklist_item_id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Linked By */
+            linked_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Item Status */
+            item_status?: string | null;
         };
         /**
          * ExceptionDetailOut
@@ -1119,10 +1792,195 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * FollowUpChannel
+         * @description Delivery channel of one follow-up (only EMAIL is frozen today).
+         * @enum {string}
+         */
+        FollowUpChannel: "EMAIL";
+        /**
+         * FollowUpCreateRequest
+         * @description Draft a follow-up; subject/body are stored exactly as supplied.
+         */
+        FollowUpCreateRequest: {
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Checklist Id */
+            checklist_id?: string | null;
+            /** Checklist Item Id */
+            checklist_item_id?: string | null;
+            /** Subject */
+            subject: string;
+            /** Body */
+            body: string;
+            /** @default EMAIL */
+            channel: components["schemas"]["FollowUpChannel"];
+        };
+        /**
+         * FollowUpDetailOut
+         * @description A follow-up together with its event history (oldest first).
+         */
+        FollowUpDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Checklist Id */
+            checklist_id: string | null;
+            /** Checklist Item Id */
+            checklist_item_id: string | null;
+            /** Subject */
+            subject: string;
+            /** Body */
+            body: string;
+            /** Channel */
+            channel: string;
+            /** Status */
+            status: string;
+            /** Created By */
+            created_by: string | null;
+            /** Approved By */
+            approved_by: string | null;
+            /** Approved At */
+            approved_at: string | null;
+            /** Sent At */
+            sent_at: string | null;
+            /** Delivered At */
+            delivered_at: string | null;
+            /** Responded At */
+            responded_at: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Closed By Document Id */
+            closed_by_document_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Events */
+            events?: components["schemas"]["FollowUpEventOut"][];
+        };
+        /**
+         * FollowUpEventOut
+         * @description One append-only follow-up event.
+         */
+        FollowUpEventOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Follow Up Id
+             * Format: uuid
+             */
+            follow_up_id: string;
+            /** Event Type */
+            event_type: string;
+            /** Provider Message Id */
+            provider_message_id: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * FollowUpOut
+         * @description One follow-up as stored.
+         */
+        FollowUpOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Checklist Id */
+            checklist_id: string | null;
+            /** Checklist Item Id */
+            checklist_item_id: string | null;
+            /** Subject */
+            subject: string;
+            /** Body */
+            body: string;
+            /** Channel */
+            channel: string;
+            /** Status */
+            status: string;
+            /** Created By */
+            created_by: string | null;
+            /** Approved By */
+            approved_by: string | null;
+            /** Approved At */
+            approved_at: string | null;
+            /** Sent At */
+            sent_at: string | null;
+            /** Delivered At */
+            delivered_at: string | null;
+            /** Responded At */
+            responded_at: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Closed By Document Id */
+            closed_by_document_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * FollowUpStatus
+         * @description Lifecycle of one follow-up (mirrors the migration 0027 CHECK).
+         * @enum {string}
+         */
+        FollowUpStatus: "DRAFT" | "APPROVED" | "SENT" | "DELIVERED" | "RESPONDED" | "CLOSED" | "SEND_FAILED";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * InstantiateRequest
+         * @description Instantiate a template for a client, optionally for one period.
+         */
+        InstantiateRequest: {
+            /**
+             * Template Id
+             * Format: uuid
+             */
+            template_id: string;
+            /** Period Id */
+            period_id?: string | null;
         };
         /** InviteRequest */
         InviteRequest: {
@@ -1155,6 +2013,19 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /**
+         * MandatoryMissingOut
+         * @description One required item that is not yet satisfied.
+         */
+        MandatoryMissingOut: {
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /** Name */
+            name: string;
         };
         /** MemberOut */
         MemberOut: {
@@ -1191,6 +2062,121 @@ export interface components {
             /** Manager Can Approve */
             manager_can_approve?: boolean | null;
         };
+        /**
+         * MetricSnapshotCreateRequest
+         * @description Period plus baseline/pilot ROI inputs (minutes as decimal strings).
+         */
+        MetricSnapshotCreateRequest: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /** Baseline Minutes Per Doc */
+            baseline_minutes_per_doc: number | string;
+            /** Pilot Minutes Per Doc */
+            pilot_minutes_per_doc: number | string;
+            /** Monthly Volume */
+            monthly_volume: number;
+            /** Labor Cents Per Hour */
+            labor_cents_per_hour: number;
+            /** Recurring Software Cost Cents */
+            recurring_software_cost_cents: number;
+            /**
+             * Implementation Cost Cents
+             * @default 0
+             */
+            implementation_cost_cents: number;
+            /**
+             * Avoided Rework Cents
+             * @default 0
+             */
+            avoided_rework_cents: number;
+            /**
+             * Overtime Avoided Cents
+             * @default 0
+             */
+            overtime_avoided_cents: number;
+        };
+        /**
+         * MetricSnapshotOut
+         * @description One frozen metric snapshot as stored.
+         */
+        MetricSnapshotOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            period: components["schemas"]["SnapshotPeriodOut"];
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
+            /** Roi */
+            roi: {
+                [key: string]: unknown;
+            };
+            /** Baseline */
+            baseline: {
+                [key: string]: unknown;
+            };
+            /** Created By */
+            created_by?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * OpenExceptionsSummary
+         * @description Open (not resolved/dismissed) exception counts by severity.
+         */
+        OpenExceptionsSummary: {
+            /** Total */
+            total: number;
+            /** By Severity */
+            by_severity: {
+                [key: string]: number;
+            };
+        };
+        /** Page[AuditEventOut] */
+        Page_AuditEventOut_: {
+            /** Items */
+            items: components["schemas"]["AuditEventOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[ChecklistOut] */
+        Page_ChecklistOut_: {
+            /** Items */
+            items: components["schemas"]["ChecklistOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[ChecklistTemplateOut] */
+        Page_ChecklistTemplateOut_: {
+            /** Items */
+            items: components["schemas"]["ChecklistTemplateOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[ClientOut] */
         Page_ClientOut_: {
             /** Items */
@@ -1212,6 +2198,20 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** Page[FollowUpOut] */
+        Page_FollowUpOut_: {
+            /** Items */
+            items: components["schemas"]["FollowUpOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[MetricSnapshotOut] */
+        Page_MetricSnapshotOut_: {
+            /** Items */
+            items: components["schemas"]["MetricSnapshotOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[PeriodOut] */
         Page_PeriodOut_: {
             /** Items */
@@ -1225,6 +2225,15 @@ export interface components {
             items: components["schemas"]["TaskOut"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /**
+         * PatchItemRequest
+         * @description Change one checklist item's status (waive_reason only for WAIVED).
+         */
+        PatchItemRequest: {
+            status: components["schemas"]["ChecklistItemStatus"];
+            /** Waive Reason */
+            waive_reason?: string | null;
         };
         /** PeriodCreate */
         PeriodCreate: {
@@ -1293,6 +2302,34 @@ export interface components {
             status: string;
         };
         /**
+         * ProcessingSummary
+         * @description Duration statistics for succeeded runs with both timestamps.
+         */
+        ProcessingSummary: {
+            /** Runs Succeeded */
+            runs_succeeded: number;
+            /** Avg Duration Seconds */
+            avg_duration_seconds: number | null;
+            /** P95 Duration Seconds */
+            p95_duration_seconds: number | null;
+        };
+        /**
+         * ReadinessOut
+         * @description Mandatory-item readiness summary for one checklist instance.
+         */
+        ReadinessOut: {
+            /** Mandatory Total */
+            mandatory_total: number;
+            /** Mandatory Satisfied */
+            mandatory_satisfied: number;
+            /** Mandatory Missing */
+            mandatory_missing: components["schemas"]["MandatoryMissingOut"][];
+            /** Waived Count */
+            waived_count: number;
+            /** Percent Satisfied */
+            percent_satisfied: number | null;
+        };
+        /**
          * ReopenRequest
          * @description Reopen a resolved/dismissed exception; the note is optional.
          */
@@ -1318,6 +2355,16 @@ export interface components {
         ResolveRequest: {
             /** Note */
             note: string;
+        };
+        /**
+         * ResponseRequest
+         * @description Provider response callback, optionally attaching a received document.
+         */
+        ResponseRequest: {
+            /** Provider Message Id */
+            provider_message_id: string;
+            /** Document Id */
+            document_id?: string | null;
         };
         /**
          * ReviewBundleOut
@@ -1375,6 +2422,22 @@ export interface components {
              * Format: date-time
              */
             access_expires_at: string;
+        };
+        /**
+         * SnapshotPeriodOut
+         * @description The snapshot's reporting period.
+         */
+        SnapshotPeriodOut: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
         };
         /**
          * TaskCreateRequest
@@ -1457,6 +2520,78 @@ export interface components {
          * @enum {string}
          */
         TaskStatus: "TODO" | "IN_PROGRESS" | "BLOCKED" | "DONE" | "CANCELLED";
+        /**
+         * TemplateCreateRequest
+         * @description Create a reusable checklist template with its items.
+         */
+        TemplateCreateRequest: {
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /** Items */
+            items?: components["schemas"]["TemplateItemCreate"][];
+        };
+        /**
+         * TemplateItemCreate
+         * @description One item of a new checklist template.
+         */
+        TemplateItemCreate: {
+            /** Name */
+            name: string;
+            /** Document Types */
+            document_types?: string[];
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
+            /** Condition */
+            condition?: string | null;
+            /** Sequence */
+            sequence?: number | null;
+        };
+        /**
+         * TemplateItemOut
+         * @description One template item as stored on a template.
+         */
+        TemplateItemOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Template Id
+             * Format: uuid
+             */
+            template_id: string;
+            /** Name */
+            name: string;
+            /** Document Types */
+            document_types: string[];
+            /** Required */
+            required: boolean;
+            /** Condition */
+            condition: string | null;
+            /** Sequence */
+            sequence: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /**
          * TenantRole
          * @enum {string}
@@ -2884,6 +4019,725 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_checklist_templates_api_checklists_templates_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ChecklistTemplateOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_checklist_template_api_checklists_templates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistTemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_checklist_template_api_checklists_templates__template_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistTemplateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instantiate_client_checklist_api_checklists_clients__client_id__instantiate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstantiateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_client_checklists_api_checklists_get: {
+        parameters: {
+            query?: {
+                client_id?: string | null;
+                period_id?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ChecklistOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_client_checklist_api_checklists__checklist_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checklist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_checklist_item_api_checklists__checklist_id__items__item_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checklist_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_checklist_evidence_api_checklists__checklist_id__items__item_id__evidence_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checklist_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvidenceLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_checklist_evidence_api_checklists__checklist_id__items__item_id__evidence__evidence_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checklist_id: string;
+                item_id: string;
+                evidence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audit_events_api_audit_events_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                actor_id?: string | null;
+                actor_type?: string | null;
+                action?: string | null;
+                resource_type?: string | null;
+                resource_id?: string | null;
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditEventOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dashboard_summary_route_api_dashboard_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardSummary"];
+                };
+            };
+        };
+    };
+    list_follow_up_endpoint_api_follow_ups_get: {
+        parameters: {
+            query?: {
+                client_id?: string | null;
+                status?: components["schemas"]["FollowUpStatus"] | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FollowUpOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_follow_up_endpoint_api_follow_ups_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_follow_up_endpoint_api_follow_ups__follow_up_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_follow_up_endpoint_api_follow_ups__follow_up_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_follow_up_endpoint_api_follow_ups__follow_up_id__send_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_delivery_endpoint_api_follow_ups__follow_up_id__delivery_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_response_endpoint_api_follow_ups__follow_up_id__response_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResponseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_follow_up_endpoint_api_follow_ups__follow_up_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_metric_snapshots_api_metrics_snapshots_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_MetricSnapshotOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_metric_snapshot_api_metrics_snapshots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetricSnapshotCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricSnapshotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_metric_snapshot_api_metrics_snapshots__snapshot_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                snapshot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricSnapshotOut"];
                 };
             };
             /** @description Validation Error */

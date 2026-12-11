@@ -71,6 +71,22 @@ def teardown(path: Path) -> None:
                 text("DELETE FROM processed_events WHERE tenant_id = :t"),
                 {"t": data["tenant_id"]},
             )
+            # Post-Gate-V tables first (RESTRICT FKs to clients/documents/tenants).
+            for table in (
+                "follow_up_events",
+                "follow_ups",
+                "checklist_evidence",
+                "checklist_items",
+                "client_checklists",
+                "checklist_template_items",
+                "checklist_templates",
+                "metric_snapshots",
+                "provider_calls",
+            ):
+                conn.execute(
+                    text(f"DELETE FROM {table} WHERE tenant_id = :t"),  # noqa: S608
+                    {"t": data["tenant_id"]},
+                )
             conn.execute(
                 text("DELETE FROM documents WHERE tenant_id = :t"), {"t": data["tenant_id"]}
             )

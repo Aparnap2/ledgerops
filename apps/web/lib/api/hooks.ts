@@ -399,6 +399,220 @@ export function useCreateApproval(documentId: string) {
   });
 }
 
+// --- Checklists (T-4.8) -----------------------------------------------------
+
+export type ChecklistTemplateOut = components["schemas"]["ChecklistTemplateOut"];
+export type ChecklistOut = components["schemas"]["ChecklistOut"];
+export type ChecklistDetailOut = components["schemas"]["ChecklistDetailOut"];
+export type ChecklistItemOut = components["schemas"]["ChecklistItemOut"];
+export type ChecklistItemStatus = components["schemas"]["ChecklistItemStatus"];
+export type ReadinessOut = components["schemas"]["ReadinessOut"];
+export type InstantiateRequest = components["schemas"]["InstantiateRequest"];
+type PageChecklist = components["schemas"]["Page_ChecklistOut_"];
+type PageChecklistTemplate = components["schemas"]["Page_ChecklistTemplateOut_"];
+
+export const checklistKeys = {
+  templates: ["checklists", "templates"] as const,
+  lists: ["checklists", "list"] as const,
+  detail: (id: string) => ["checklists", "detail", id] as const,
+};
+
+export function useChecklistTemplates(enabled = true) {
+  return useQuery({
+    queryKey: checklistKeys.templates,
+    queryFn: () => api.request<PageChecklistTemplate>("/api/checklists/templates?limit=100"),
+    enabled,
+    retry: false,
+  });
+}
+
+export interface ChecklistFilters {
+  clientId?: string;
+  periodId?: string;
+}
+
+export function useChecklists(filters: ChecklistFilters) {
+  const params = new URLSearchParams({ limit: "100" });
+  if (filters.clientId) params.set("client_id", filters.clientId);
+  if (filters.periodId) params.set("period_id", filters.periodId);
+  return useQuery({
+    queryKey: [...checklistKeys.lists, filters],
+    queryFn: () => api.request<PageChecklist>(`/api/checklists?${params.toString()}`),
+    retry: false,
+  });
+}
+
+export function useChecklist(checklistId: string) {
+  return useQuery({
+    queryKey: checklistKeys.detail(checklistId),
+    queryFn: () => api.request<ChecklistDetailOut>(`/api/checklists/${checklistId}`),
+    enabled: checklistId.length > 0,
+    retry: false,
+  });
+}
+
+export function useInstantiateChecklist(clientId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: InstantiateRequest) =>
+      api.request<ChecklistDetailOut>(`/api/checklists/clients/${clientId}/instantiate`, {
+        method: "POST",
+        body: JSON.stringify({
+          template_id: payload.template_id,
+          period_id: payload.period_id ?? null,
+        }),
+      }),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: checklistKeys.lists });
+      await queryClient.invalidateQueries({ queryKey: checklistKeys.detail(created.id) });
+    },
+  });
+}
+
+export function usePatchChecklistItem(checklistId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { itemId: string; status: ChecklistItemStatus; waiveReason?: string }) =>
+      api.request<ChecklistItemOut>(`/api/checklists/${checklistId}/items/${input.itemId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: input.status,
+          waive_reason: input.waiveReason ?? null,
+        }),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: checklistKeys.detail(checklistId) });
+      await queryClient.invalidateQueries({ queryKey: checklistKeys.lists });
+    },
+  });
+}
+
+export type EvidenceOut = components["schemas"]["EvidenceOut"];
+
+export function useLinkChecklistEvidence(checklistId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { itemId: string; documentId: string }) =>
+      api.request<EvidenceOut>(`/api/checklists/${checklistId}/items/${input.itemId}/evidence`, {
+        method: "POST",
+        body: JSON.stringify({ document_id: input.documentId }),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: checklistKeys.detail(checklistId) });
+      await queryClient.invalidateQueries({ queryKey: checklistKeys.lists });
+    },
+  });
+}
+
+export function useUnlinkChecklistEvidence(checklistId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { itemId: string; evidenceId: string }) =>
+      api.request<void>(
+        `/api/checklists/${checklistId}/items/${input.itemId}/evidence/${input.evidenceId}`,
+        { method: "DELETE" },
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: checklistKeys.detail(checklistId) });
+      await queryClient.invalidateQueries({ queryKey: checklistKeys.lists });
+    },
+  });
+}
+
+// --- Follow-ups (T-4.8) -----------------------------------------------------
+
+export type FollowUpOut = components["schemas"]["FollowUpOut"];
+export type FollowUpDetailOut = components["schemas"]["FollowUpDetailOut"];
+export type FollowUpCreateRequest = components["schemas"]["FollowUpCreateRequest"];
+export type FollowUpStatus = components["schemas"]["FollowUpStatus"];
+type PageFollowUp = components["schemas"]["Page_FollowUpOut_"];
+
+export const followUpKeys = {
+  lists: ["follow-ups", "list"] as const,
+  detail: (id: string) => ["follow-ups", "detail", id] as const,
+};
+
+export interface FollowUpFilters {
+  clientId?: string;
+  status?: string;
+}
+
+export function useFollowUps(filters: FollowUpFilters) {
+  const params = new URLSearchParams({ limit: "100" });
+  if (filters.clientId) params.set("client_id", filters.clientId);
+  if (filters.status) params.set("status", filters.status);
+  return useQuery({
+    queryKey: [...followUpKeys.lists, filters],
+    queryFn: () => api.request<PageFollowUp>(`/api/follow-ups?${params.toString()}`),
+    retry: false,
+  });
+}
+
+export function useFollowUp(followUpId: string) {
+  return useQuery({
+    queryKey: followUpKeys.detail(followUpId),
+    queryFn: () => api.request<FollowUpDetailOut>(`/api/follow-ups/${followUpId}`),
+    enabled: followUpId.length > 0,
+    retry: false,
+  });
+}
+
+export function useCreateFollowUp() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: FollowUpCreateRequest) =>
+      api.request<FollowUpOut>("/api/follow-ups", {
+        method: "POST",
+        body: JSON.stringify({
+          client_id: payload.client_id,
+          checklist_id: payload.checklist_id ?? null,
+          checklist_item_id: payload.checklist_item_id ?? null,
+          subject: payload.subject,
+          body: payload.body,
+          channel: payload.channel ?? "EMAIL",
+        }),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: followUpKeys.lists });
+    },
+  });
+}
+
+export function useFollowUpActions(followUpId: string) {
+  const queryClient = useQueryClient();
+  const invalidate = async () => {
+    if (followUpId) {
+      await queryClient.invalidateQueries({ queryKey: followUpKeys.detail(followUpId) });
+    }
+    await queryClient.invalidateQueries({ queryKey: followUpKeys.lists });
+  };
+  const post = (suffix: string, body?: Record<string, unknown>) =>
+    api.request<FollowUpOut>(`/api/follow-ups/${followUpId}${suffix}`, {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    });
+  const approve = useMutation({ mutationFn: () => post("/approve"), onSuccess: invalidate });
+  const send = useMutation({ mutationFn: () => post("/send"), onSuccess: invalidate });
+  const delivery = useMutation({
+    mutationFn: (providerMessageId: string) =>
+      post("/delivery", { provider_message_id: providerMessageId }),
+    onSuccess: invalidate,
+  });
+  const response = useMutation({
+    mutationFn: (input: { providerMessageId: string; documentId?: string | null }) =>
+      post("/response", {
+        provider_message_id: input.providerMessageId,
+        document_id: input.documentId ?? null,
+      }),
+    onSuccess: invalidate,
+  });
+  const close = useMutation({
+    mutationFn: (documentId: string) => post("/close", { document_id: documentId }),
+    onSuccess: invalidate,
+  });
+  return { approve, send, delivery, response, close };
+}
+
 export function useCreateExport(documentId: string) {
   const queryClient = useQueryClient();
   return useMutation({
