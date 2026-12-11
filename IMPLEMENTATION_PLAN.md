@@ -70,7 +70,7 @@ provider, no mandatory paid infrastructure.
 - [x] T-2.7 Classification handling (migration 0017) — `26edc0f`
 - [x] T-2.6 Evaluation harness (gold set) — `db281bb`
 - [ ] T-2.5 Real AI adapter — DEFERRED to Gate V (founder decision)
-- [ ] M2 founder checkpoint sign-off — held pending retry-authorization remediation (in progress)
+- [x] M2 founder checkpoint sign-off — **APPROVED by founder 2026-12-11 at `0dd9c6c`**
 - [ ] IC-2 (before Gate C): deterministic rules, duplicate candidates, exception idempotency — M3 scope, not M2 completion
 - [ ] M3 (T-3.1…T-3.6) → **Gate C**
 - [ ] M4 (T-4.1…T-4.8) → **Gate V**, then **Gate E**
