@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 49
-- Completed: 19
-- Remaining: 30
+- Completed: 21
+- Remaining: 28
 - Current milestone: M1 — Document infrastructure
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -455,17 +455,17 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M2 — AI processing (classification, extraction, evidence)
 
-### T-2.1 — Extraction contracts — ⏳ TODO
+### T-2.1 — Extraction contracts — ✅ DONE
 - **Scope:** Pydantic models from §4.2 (Decimal money, `extra="forbid"`), `FieldEvidence`, per-field wrapper; generated JSON Schema committed under `contracts/extraction/`.
 - **Accept:** schema artifact equals model output in a test; unknown keys rejected; floats rejected.
 - **Phase:** UNIT · **Deps:** T-0.1
 
-### T-2.2 — Document state machine — ⏳ TODO
+### T-2.2 — Document state machine — ✅ DONE
 - **Scope:** explicit transition table from §6.1, guard conditions (approval only by authorized reviewer, export only when APPROVED), service that writes state + audit atomically.
 - **Accept:** every legal edge allowed, every illegal edge rejected with stable error code; no direct status writes outside the service.
 - **Phase:** UNIT · **Deps:** T-0.7
 
-### T-2.3 — Provider protocols + stub adapter — ⏳ TODO
+### T-2.3 — Provider protocols + stub adapter — ⏳ TODO ← NEXT
 - **Scope:** `DocumentExtractor`/`OCRProvider`; fixture-driven stub keyed by sha256; classify + extract tasks persisting `extractions` with evidence, confidence, provider/model/prompt/schema versions.
 - **Accept:** deterministic stub output; malformed provider JSON → extraction rejected, document FAILED, no partial rows.
 - **Phase:** INTEGRATION · **Deps:** T-2.1,T-2.2,T-1.5
