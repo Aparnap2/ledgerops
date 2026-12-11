@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 36
 - Remaining: 13
-- Current milestone: M4 — Human operations (vertical slice complete, awaiting founder review)
+- Current milestone: Gate V — Real provider integration (M4 vertical slice approved at `7c679b4`)
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).

@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     max_document_bytes: int = 25 * 1024 * 1024
     gmail_api_base_url: str = "http://localhost:3001"
     extraction_fixture_path: str | None = None  # stub extractor fixtures (T-2.3)
+    ai_provider: str = "stub"  # stub (default) | openrouter (Gate V)
+    openrouter_api_key: SecretStr | None = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    model_name: str = "openrouter/free"  # env MODEL_NAME (Gate V)
     imap_host: str | None = None
     imap_port: int = 993
     imap_username: str | None = None
