@@ -513,3 +513,132 @@ async def test_cross_tenant_detail_is_404_and_list_is_empty(
 
     assert await _list_ids(api_client, "/api/exceptions") == []
     assert await _list_ids(api_client, "/api/exceptions", document_id=other["document_id"]) == []
+
+
+def _audit_count(test_database_url: URL, exception_id: str) -> int:
+    rows = _owner_rows(
+        test_database_url,
+        "SELECT count(*) AS n FROM audit_events WHERE resource_id = :id",
+        {"id": exception_id},
+    )
+    return int(rows[0]["n"])
+
+
+def _exception_state(test_database_url: URL, exception_id: str) -> dict[str, Any]:
+    rows = _owner_rows(
+        test_database_url,
+        "SELECT status, assignee_id FROM exceptions WHERE id = :id",
+        {"id": exception_id},
+    )
+    return rows[0]
+
+
+async def test_patch_status_by_non_assignee_bookkeeper_forbidden_and_unchanged(
+    api_client: AsyncClient, firm: dict[str, Any], test_database_url: URL
+) -> None:
+    owned = _seed_owner_exception(
+        test_database_url,
+        firm,
+        code="PATCH-OWNED",
+        severity="HIGH",
+        status="OPEN",
+        assignee_id=firm["user"],
+    )
+    audits_before = _audit_count(test_database_url, owned["id"])
+
+    await _as_bookkeeper(api_client, firm)
+    response = await api_client.patch(
+        f"/api/exceptions/{owned['id']}", json={"status": "IN_PROGRESS"}
+    )
+
+    assert response.status_code == 403, response.text
+    state = _exception_state(test_database_url, owned["id"])
+    assert state["status"] == "OPEN"
+    assert _audit_count(test_database_url, owned["id"]) == audits_before
+
+
+async def test_reopen_by_non_assignee_bookkeeper_forbidden_and_unchanged(
+    api_client: AsyncClient, firm: dict[str, Any], test_database_url: URL
+) -> None:
+    owned = _seed_owner_exception(
+        test_database_url,
+        firm,
+        code="REOPEN-OWNED",
+        severity="MEDIUM",
+        status="RESOLVED",
+        assignee_id=firm["user"],
+    )
+    audits_before = _audit_count(test_database_url, owned["id"])
+
+    await _as_bookkeeper(api_client, firm)
+    response = await api_client.post(
+        f"/api/exceptions/{owned['id']}/reopen", json={"note": "please redo"}
+    )
+
+    assert response.status_code == 403, response.text
+    assert _exception_state(test_database_url, owned["id"])["status"] == "RESOLVED"
+    assert _audit_count(test_database_url, owned["id"]) == audits_before
+
+
+async def test_read_visibility_non_manager_sees_own_and_unassigned_only(
+    api_client: AsyncClient, firm: dict[str, Any], test_database_url: URL
+) -> None:
+    unassigned = _seed_owner_exception(
+        test_database_url, firm, code="VIS-UNASSIGNED", severity="LOW", status="OPEN"
+    )
+    mine = _seed_owner_exception(
+        test_database_url,
+        firm,
+        code="VIS-MINE",
+        severity="LOW",
+        status="OPEN",
+        assignee_id=firm["bookkeeper_id"],
+    )
+    theirs = _seed_owner_exception(
+        test_database_url,
+        firm,
+        code="VIS-THEIRS",
+        severity="LOW",
+        status="OPEN",
+        assignee_id=firm["user"],
+    )
+
+    await _as_bookkeeper(api_client, firm)
+    visible = await _list_ids(api_client, "/api/exceptions")
+    assert set(visible) == {unassigned["id"], mine["id"]}
+    assert (await api_client.get(f"/api/exceptions/{theirs['id']}")).status_code == 404
+    assert (await api_client.get(f"/api/exceptions/{mine['id']}")).status_code == 200
+
+    # Managers still see everything.
+    await _as_owner(api_client, firm)
+    assert set(await _list_ids(api_client, "/api/exceptions")) == {
+        unassigned["id"],
+        mine["id"],
+        theirs["id"],
+    }
+    assert (await api_client.get(f"/api/exceptions/{theirs['id']}")).status_code == 200
+
+
+async def test_critical_dismiss_unassigned_leaves_assignee_and_audit_unchanged(
+    api_client: AsyncClient, firm: dict[str, Any], test_database_url: URL
+) -> None:
+    critical = _seed_owner_exception(
+        test_database_url,
+        firm,
+        code="CRITICAL-UNASSIGNED",
+        severity="CRITICAL",
+        status="OPEN",
+    )
+    audits_before = _audit_count(test_database_url, critical["id"])
+
+    await _as_bookkeeper(api_client, firm)
+    response = await api_client.post(
+        f"/api/exceptions/{critical['id']}/dismiss", json={"note": "not needed"}
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "CRITICAL_DISMISS_FORBIDDEN"
+    state = _exception_state(test_database_url, critical["id"])
+    assert state["status"] == "OPEN"
+    assert state["assignee_id"] is None
+    assert _audit_count(test_database_url, critical["id"]) == audits_before

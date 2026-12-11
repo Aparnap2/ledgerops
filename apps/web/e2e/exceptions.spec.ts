@@ -50,19 +50,27 @@ test.describe("M0 exception workflow", () => {
       headers: { "Idempotency-Key": `e2e-exc-${Date.now()}` },
     });
     expect(uploaded.status()).toBe(201);
+    const uploadedBody = (await uploaded.json()) as { id: string };
+    const documentId = uploadedBody.id;
 
     await page.goto("/exceptions");
     const row = page.getByRole("link", { name: /VAL-001/ });
-    // The worker pipeline is asynchronous (relay beat + intake + classify);
-    // poll the API until the exception exists, then reload the page once.
+    // The worker pipeline is asynchronous (relay beat + intake + classify).
+    // Poll for the exception belonging to THIS upload's document — never
+    // just any exception in the tenant.
     await expect
       .poll(
         async () => {
           const res = await page
             .context()
-            .request.get("http://localhost:8000/api/exceptions?limit=25");
-          const body = (await res.json()) as { items?: unknown[] };
-          return body.items?.length ?? 0;
+            .request.get(`http://localhost:8000/api/exceptions?document_id=${documentId}`);
+          const body = (await res.json()) as {
+            items?: Array<{ id: string; document_id: string; code: string }>;
+          };
+          const mine = (body.items ?? []).filter(
+            (item) => item.document_id === documentId && item.code === "VAL-001",
+          );
+          return mine.length;
         },
         { timeout: 90_000, intervals: [2_000] },
       )

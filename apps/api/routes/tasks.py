@@ -237,6 +237,10 @@ async def list_tasks(
     size = clamp_limit(limit)
     sql = f"SELECT {TASK_COLUMNS} FROM tasks WHERE tenant_id = :t"  # noqa: S608
     params: dict[str, Any] = {"t": str(context.tenant_id), "limit": size + 1}
+    if not _is_manager(context):
+        # Same read policy as exceptions: non-managers see own + unassigned.
+        sql += " AND (assignee_id IS NULL OR assignee_id = :actor)"
+        params["actor"] = str(context.user_id)
     if status is not None:
         sql += " AND status = :status"
         params["status"] = status
@@ -286,6 +290,10 @@ async def list_tasks(
 async def get_task(task_id: uuid.UUID, session: DbSession, context: CurrentTenant) -> TaskOut:
     _require_task_read(context)
     record = await _load_task(session, tenant_id=context.tenant_id, task_id=task_id)
+    if not _is_manager(context):
+        assignee = record.get("assignee_id")
+        if assignee is not None and uuid.UUID(str(assignee)) != context.user_id:
+            raise AppError("NOT_FOUND", "Task not found.", status_code=404)
     return TaskOut.model_validate(record)
 
 

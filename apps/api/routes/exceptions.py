@@ -54,6 +54,24 @@ def _is_manager(context: TenantContext) -> bool:
     return context.role in _MANAGER_ROLES
 
 
+def _visible_to(context: TenantContext, record: dict[str, Any]) -> bool:
+    """Read visibility: managers see all; others see own + unassigned work.
+
+    The exceptions inbox is a claimable work queue, so unassigned items are
+    visible to every reviewer; items assigned to someone else are hidden
+    from non-managers (detail answers 404, never leaking existence).
+    """
+    if _is_manager(context):
+        return True
+    assignee = record.get("assignee_id")
+    return assignee is None or uuid.UUID(str(assignee)) == context.user_id
+
+
+def _assert_can_read(context: TenantContext, record: dict[str, Any]) -> None:
+    if not _visible_to(context, record):
+        raise AppError("NOT_FOUND", "Exception not found.", status_code=404)
+
+
 async def _load_exception(
     session: AsyncSession, *, tenant_id: uuid.UUID, exception_id: uuid.UUID
 ) -> dict[str, Any]:
@@ -153,6 +171,9 @@ async def list_exceptions(
     size = clamp_limit(limit)
     sql = f"SELECT {EXCEPTION_COLUMNS} FROM exceptions WHERE tenant_id = :t"  # noqa: S608
     params: dict[str, Any] = {"t": str(context.tenant_id), "limit": size + 1}
+    if not _is_manager(context):
+        sql += " AND (assignee_id IS NULL OR assignee_id = :actor)"
+        params["actor"] = str(context.user_id)
     if status is not None:
         sql += " AND status = :status"
         params["status"] = status
@@ -204,6 +225,7 @@ async def get_exception(
 ) -> ExceptionDetailOut:
     _require_exception_read(context)
     record = await _load_exception(session, tenant_id=context.tenant_id, exception_id=exception_id)
+    _assert_can_read(context, record)
     rows = (
         (
             await session.execute(
@@ -250,6 +272,10 @@ async def patch_exception(
         )
 
     record: dict[str, Any] | None = None
+    if wants_status or wants_assign:
+        # Assigned-only authorization applies to PATCH status changes exactly
+        # as to resolve/dismiss — checked before any mutation lands.
+        record = await _load_checked_exception(session, context=context, exception_id=exception_id)
     if wants_assign and new_assignee_id is not None:
         record = await assign_exception(
             session,
@@ -319,6 +345,14 @@ async def dismiss_exception(
     context: ResolveExceptions,
 ) -> ExceptionOut:
     record = await _load_checked_exception(session, context=context, exception_id=exception_id)
+    if str(record["severity"]) == "CRITICAL":
+        # Reject before claiming assignment: a failed dismiss must leave
+        # assignee and audit trail untouched.
+        raise AppError(
+            "CRITICAL_DISMISS_FORBIDDEN",
+            "A CRITICAL exception cannot be dismissed.",
+            status_code=409,
+        )
     record = await _assign_actor_if_unassigned(
         session, context=context, exception_id=exception_id, record=record
     )
@@ -341,6 +375,7 @@ async def reopen_exception(
     session: DbSession,
     context: ResolveExceptions,
 ) -> ExceptionOut:
+    await _load_checked_exception(session, context=context, exception_id=exception_id)
     record = await transition_exception(
         session,
         tenant_id=context.tenant_id,

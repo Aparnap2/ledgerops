@@ -441,3 +441,27 @@ async def test_cross_tenant_task_is_404(
         assert await _list_ids(api_client) == []
     finally:
         _owner_execute(test_database_url, "DELETE FROM tasks WHERE id = :id", {"id": other_task_id})
+
+
+async def test_task_read_visibility_non_manager_sees_own_and_unassigned_only(
+    api_client: AsyncClient, firm: dict[str, Any], test_database_url: URL
+) -> None:
+    await _as_owner(api_client, firm)
+    theirs = await _create_task(api_client, title="Owner task", assignee_id=firm["user"])
+    mine = await _create_task(
+        api_client, title="Bookkeeper task", assignee_id=firm["bookkeeper_id"]
+    )
+    unassigned = await _create_task(api_client, title="Open task")
+
+    await _as_bookkeeper(api_client, firm)
+    visible = await _list_ids(api_client)
+    assert set(visible) == {mine["id"], unassigned["id"]}
+    assert (await api_client.get(f"/api/tasks/{theirs['id']}")).status_code == 404
+    assert (await api_client.get(f"/api/tasks/{mine['id']}")).status_code == 200
+
+    await _as_owner(api_client, firm)
+    assert set(await _list_ids(api_client)) == {
+        theirs["id"],
+        mine["id"],
+        unassigned["id"],
+    }
