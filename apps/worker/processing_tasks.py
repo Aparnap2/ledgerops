@@ -44,6 +44,7 @@ from decimal import Decimal
 from typing import Any
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 from contracts.extraction.models import SCHEMA_VERSION, DocumentType, EvidencedInvoiceExtraction
 from pydantic import ValidationError
 from sqlalchemy import create_engine, text
@@ -918,6 +919,7 @@ async def _classify_and_extract_async(
     storage: StorageBackend,
     extractor: DocumentExtractor,
     handle: RunClaimHandle | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     engine = create_async_engine(settings.database_url)
     factory: async_sessionmaker[AsyncSession] = async_sessionmaker(engine, expire_on_commit=False)
@@ -942,12 +944,20 @@ async def _classify_and_extract_async(
             "error_type": type(exc).__name__,
         }
 
+    def _raise_if_cancelled() -> None:
+        # Cooperative cancellation (timeout): checked between provider calls
+        # and before every persist, so a call that finished after the deadline
+        # is ledgered but never persisted by this execution.
+        if cancel_event is not None and cancel_event.is_set():
+            raise StaleClaimError("execution cancelled by timeout")
+
     def _attach_stats(exc: BaseException) -> None:
         with suppress(Exception):
             exc.provider_call_stats = list(stats)  # type: ignore[attr-defined]
 
     try:
         try:
+            _raise_if_cancelled()
             document = await _load_document(factory, tenant_id=tenant_id, document_id=document_id)
             status = str(document["status"])
             if status == "FAILED":
@@ -1044,6 +1054,7 @@ async def _classify_and_extract_async(
                         "error_type": None,
                     }
                 )
+                _raise_if_cancelled()
                 outcome = await _apply_classification(
                     factory,
                     tenant_id=tenant_id,
@@ -1095,6 +1106,7 @@ async def _classify_and_extract_async(
                     "error_type": None,
                 }
             )
+            _raise_if_cancelled()
             extraction_id = await _persist_extraction(
                 factory,
                 tenant_id=tenant_id,
@@ -1163,15 +1175,31 @@ def _run_async_flow(
     storage: StorageBackend,
     extractor: DocumentExtractor,
     handle: RunClaimHandle | None = None,
+    cancel_event: threading.Event | None = None,
+    timeout_seconds: float | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run the async flow via ``asyncio.run`` on a fresh thread.
 
     A Celery worker thread has no running loop, but eager execution inside
-    an async test (relay → intake → classify) does: ``asyncio.run`` there
+    an async test (relay -> intake -> classify) does: ``asyncio.run`` there
     raises, so the flow gets its own thread exactly like a real worker.
     Returns ``(result, provider_call_stats)``; on failure the stats ride on
     the raised exception as ``provider_call_stats``.
+
+    Thread lifecycle is explicit (Gate V re-review): this call does not
+    return or raise until the pipeline thread has terminated. ``timeout_seconds``
+    is a deadline measured on the calling thread: on expiry (or on any
+    interruption such as Celery's soft time limit landing here) the cancel
+    event is set and the caller waits for confirmed termination before
+    propagating, so the claim owner can never release the run lease while
+    provider work is still executing. A provider call already in flight
+    cannot be interrupted mid-request; it is bounded by the provider timeout
+    and the flow checks the cancel event before its next persist fence, so
+    the call's spend is accounted in the ledger but its result is discarded.
+    If the thread outlives even the hard task limit, the process is killed
+    with the thread inside it and the lease simply expires for takeover.
     """
+    cancel = cancel_event if cancel_event is not None else threading.Event()
     outcome: dict[str, Any] = {}
     stats: list[dict[str, Any]] = []
     errors: list[Exception] = []
@@ -1188,6 +1216,7 @@ def _run_async_flow(
                     storage=storage,
                     extractor=extractor,
                     handle=handle,
+                    cancel_event=cancel,
                 )
             )
             outcome.update(result)
@@ -1200,7 +1229,23 @@ def _run_async_flow(
 
     thread = threading.Thread(target=_runner, name="ledgerops-classify-extract")
     thread.start()
-    thread.join()
+    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    try:
+        while thread.is_alive():
+            thread.join(timeout=0.25)
+            if deadline is not None and time.monotonic() >= deadline and not cancel.is_set():
+                cancel.set()
+                raise SoftTimeLimitExceeded()
+    except BaseException as exc:
+        # Interruption (deadline above or Celery soft limit in this thread):
+        # cancel cooperatively, then wait for confirmed termination before
+        # any claim release / retry can happen upstream.
+        cancel.set()
+        thread.join()
+        if errors:
+            with suppress(Exception):
+                exc.provider_call_stats = list(stats)  # type: ignore[attr-defined]
+        raise
     if errors:
         error = errors[0]
         with suppress(Exception):
@@ -1278,6 +1323,7 @@ def classify_and_extract(
                 "error_message": str(exc)[:_MAX_ERROR_CHARS],
             }
         try:
+            soft_limit = float(getattr(app.conf, "task_soft_time_limit", 300) or 300)
             result, stats = _run_async_flow(
                 settings,
                 tenant_id=claimed_tenant,
@@ -1287,6 +1333,12 @@ def classify_and_extract(
                 storage=create_storage(settings),
                 extractor=extractor,
                 handle=handle,
+                cancel_event=threading.Event(),
+                # Deadline inside the Celery soft limit: _run_async_flow sets
+                # the cancel event and joins the pipeline thread to confirmed
+                # termination before raising, and the heartbeat keeps the lease
+                # until then -- a retry can never overlap live provider work.
+                timeout_seconds=max(soft_limit - 15.0, 1.0),
             )
         except StaleClaimError as exc:
             # Fenced out by a takeover: ack normally (the new owner is
@@ -1335,6 +1387,8 @@ def classify_and_extract(
                     error_message=str(exc)[:_MAX_ERROR_CHARS],
                 )
             if retries < max_retries and handle is not None:
+                # Safe to release: _run_async_flow only raised after its
+                # pipeline thread terminated, so no provider work is live.
                 try:
                     _release_run_claim(engine, run_id=run_id, handle=handle)
                 except Exception:  # release is best-effort; lease expiry backstops
