@@ -29,7 +29,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
     section: "Operations",
     items: [
       { label: "Document Inbox", href: "/documents" },
-      { label: "Exceptions", milestone: "M1" },
+      { label: "Exceptions", href: "/exceptions" },
       { label: "My Tasks", milestone: "M1" },
       { label: "Follow-ups", milestone: "M1" },
       { label: "Approvals", milestone: "M1" },

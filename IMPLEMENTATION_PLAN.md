@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 49
-- Completed: 25
-- Remaining: 24
+- Completed: 31
+- Remaining: 18
 - Current milestone: M2 — AI processing (founder checkpoint review)
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -522,12 +522,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** retry of same validation creates no duplicate OPEN exception; dismiss without note → 422; reopen emits audit.
 - **Phase:** INTEGRATION · **Deps:** T-3.3,T-0.7
 
-### T-3.5 — Exception + task API — ⏳ TODO ← NEXT
+### T-3.5 — Exception + task API — ✅ DONE
 - **Scope:** list/detail/patch/resolve/reassign; task create/patch with §6.4 state machine; due dates; permission checks.
 - **Accept:** assignment restricted to tenant members; bookkeeper can resolve only assigned; cancelled task requires reason.
 - **Phase:** CONTRACT · **Deps:** T-3.4,T-0.6
 
-### T-3.6 — Exceptions UI — ⏳ TODO
+### T-3.6 — Exceptions UI — ✅ DONE
 - **Scope:** list with severity/age/owner filters, detail drawer, resolve/reassign actions.
 - **Accept:** Playwright: resolve an exception with a note → status updates and audit entry visible.
 - **Phase:** E2E · **Deps:** T-3.5,T-1.8

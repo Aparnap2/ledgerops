@@ -225,3 +225,106 @@ export function useUploadDocument() {
     },
   });
 }
+
+export type ExceptionOut = components["schemas"]["ExceptionOut"];
+export type ExceptionDetailOut = components["schemas"]["ExceptionDetailOut"];
+export type MemberOut = components["schemas"]["MemberOut"];
+
+type PageException = { items: ExceptionOut[]; next_cursor?: string | null };
+
+export const exceptionKeys = {
+  lists: ["exceptions", "list"] as const,
+  detail: (id: string) => ["exceptions", "detail", id] as const,
+};
+
+export interface ExceptionFilters {
+  status?: string;
+  severity?: string;
+  assignee?: string; // uuid | "me" | "unassigned"
+  documentId?: string;
+}
+
+export function useExceptions(filters: ExceptionFilters) {
+  const params = new URLSearchParams({ limit: "25" });
+  if (filters.status) params.set("status", filters.status);
+  if (filters.severity) params.set("severity", filters.severity);
+  if (filters.assignee) params.set("assignee_id", filters.assignee);
+  if (filters.documentId) params.set("document_id", filters.documentId);
+  const base = params.toString();
+  return useInfiniteQuery({
+    queryKey: [...exceptionKeys.lists, filters],
+    queryFn: ({ pageParam }) =>
+      api.request<PageException>(
+        `/api/exceptions?${base}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    retry: false,
+  });
+}
+
+export function useException(exceptionId: string) {
+  return useQuery({
+    queryKey: exceptionKeys.detail(exceptionId),
+    queryFn: () => api.request<ExceptionDetailOut>(`/api/exceptions/${exceptionId}`),
+    enabled: exceptionId.length > 0,
+    retry: false,
+  });
+}
+
+export function useMembers() {
+  return useQuery({
+    queryKey: ["members"],
+    queryFn: () => api.request<MemberOut[]>("/api/members"),
+    retry: false,
+  });
+}
+
+export function useExceptionActions(exceptionId: string) {
+  const queryClient = useQueryClient();
+  const invalidate = async () => {
+    await queryClient.invalidateQueries({ queryKey: exceptionKeys.detail(exceptionId) });
+    await queryClient.invalidateQueries({ queryKey: exceptionKeys.lists });
+  };
+  const resolve = useMutation({
+    mutationFn: (note: string) =>
+      api.request<ExceptionOut>(`/api/exceptions/${exceptionId}/resolve`, {
+        method: "POST",
+        body: JSON.stringify({ note }),
+      }),
+    onSuccess: invalidate,
+  });
+  const dismiss = useMutation({
+    mutationFn: (note: string) =>
+      api.request<ExceptionOut>(`/api/exceptions/${exceptionId}/dismiss`, {
+        method: "POST",
+        body: JSON.stringify({ note }),
+      }),
+    onSuccess: invalidate,
+  });
+  const reopen = useMutation({
+    mutationFn: (note?: string) =>
+      api.request<ExceptionOut>(`/api/exceptions/${exceptionId}/reopen`, {
+        method: "POST",
+        body: JSON.stringify(note ? { note } : {}),
+      }),
+    onSuccess: invalidate,
+  });
+  const assign = useMutation({
+    mutationFn: (assigneeId: string) =>
+      api.request<ExceptionOut>(`/api/exceptions/${exceptionId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ assignee_id: assigneeId }),
+      }),
+    onSuccess: invalidate,
+  });
+  const transition = useMutation({
+    mutationFn: (status: string) =>
+      api.request<ExceptionOut>(`/api/exceptions/${exceptionId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      }),
+    onSuccess: invalidate,
+  });
+  return { resolve, dismiss, reopen, assign, transition };
+}

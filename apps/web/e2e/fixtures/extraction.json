@@ -1,0 +1,7 @@
+{
+  "b14161c51ea12a9c994549679e9bf2bf6c7e2df2649d3624358ddaa81850fea6": {
+    "document_type": "PURCHASE_INVOICE",
+    "confidence": "0.95",
+    "extraction_json": "{\"supplier_name\": {\"value\": \"Acme Supplies Pvt Ltd\", \"page\": 1, \"confidence\": \"0.95\"}, \"invoice_number\": {\"value\": \"INV-E2E-1\", \"page\": 1, \"confidence\": \"0.98\"}, \"invoice_date\": {\"value\": \"2026-12-01\", \"page\": 1, \"confidence\": \"0.90\"}}"
+  }
+}
