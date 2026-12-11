@@ -46,13 +46,13 @@ from backend.application.services.document_transitions import transition_documen
 from backend.application.services.exceptions import run_validation
 from backend.domain.documents.classification import apply_classification
 from backend.domain.workflows.state_machine import DocumentStatus, TransitionContext
+from backend.infrastructure.ai import factory
 from backend.infrastructure.ai.protocols import (
     ClassificationResult,
     DocumentExtractor,
     ExtractionOutput,
     ProviderOutputError,
 )
-from backend.infrastructure.ai.stub import extractor_from_settings
 from backend.infrastructure.config import Settings, get_settings
 from backend.infrastructure.database.session import set_tenant_context
 from backend.infrastructure.errors import AppError
@@ -553,7 +553,7 @@ def classify_and_extract(*, document_id: str, run_id: str) -> dict[str, Any]:
             run_id=uuid.UUID(run_id),
             document_version_id=document_version_id,
             storage=create_storage(settings),
-            extractor=extractor_from_settings(settings),
+            extractor=factory.extractor_from_settings(settings),
         )
         if result.get("failed"):
             _finish_run(
