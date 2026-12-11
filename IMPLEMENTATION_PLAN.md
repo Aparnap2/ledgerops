@@ -556,7 +556,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** unapproved export 403; duplicate request → one export; storage failure leaves APPROVED + explicit error.
 - **Phase:** INTEGRATION · **Deps:** T-4.3,T-1.1
 
-### T-4.5 — Review workspace UI — ✅ DONE (`pending`) **← vertical slice gate**
+### T-4.5 — Review workspace UI — ✅ DONE (`73e07b5`) **← vertical slice gate**
 - **Scope:** split view (§11.1): viewer left; fields/confidence/evidence/validation right; approve/return/reject; correction editor; keyboard shortcuts.
 - **Accept:** Playwright full vertical slice e2e (spec §12.5) green.
 - **Phase:** E2E · **Deps:** T-4.4
