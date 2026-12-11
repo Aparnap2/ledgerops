@@ -185,3 +185,52 @@ class ProcessingRun(UUIDPrimaryKeyMixin, Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Extraction(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "extractions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            name="fv_extractions_tenant_document",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "document_version_id"],
+            ["document_versions.tenant_id", "document_versions.id"],
+            name="fv_extractions_tenant_version",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id"],
+            ["processing_runs.tenant_id", "processing_runs.id"],
+            name="fv_extractions_tenant_run",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "processing_status IN ('SUCCEEDED', 'FAILED')",
+            name="ck_extractions_processing_status",
+        ),
+        UniqueConstraint("run_id", name="uq_extractions_run_id"),
+        Index("idx_extractions_document_created", "tenant_id", "document_id", "created_at"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    document_version_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    run_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    model_name: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    schema_version: Mapped[str] = mapped_column(Text, nullable=False)
+    extracted_data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    confidence_data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
+    processing_status: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

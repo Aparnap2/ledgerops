@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     storage_backend: str = "local"  # local | s3
     max_document_bytes: int = 25 * 1024 * 1024
     gmail_api_base_url: str = "http://localhost:3001"
+    extraction_fixture_path: str | None = None  # stub extractor fixtures (T-2.3)
     imap_host: str | None = None
     imap_port: int = 993
     imap_username: str | None = None

@@ -2,8 +2,9 @@
 
 Registered for the ``document.uploaded`` outbox event. Idempotent via
 ``processed_events``: the claim and the audit row commit together, so a
-redelivered event produces no second effect. Classification/extraction
-arrive in M2; this hop proves upload → outbox → relay → queue → worker.
+redelivered event produces no second effect. After the audit insert it
+chains ``ledgerops.documents.classify_and_extract`` (T-2.3) for the
+document's latest QUEUED processing run, when one exists.
 """
 
 import json
@@ -68,6 +69,34 @@ def process_intake(event: dict[str, Any]) -> dict[str, Any]:
                     "correlation_id": event.get("correlation_id"),
                 },
             )
+            run_row = conn.execute(
+                text(
+                    "SELECT id FROM processing_runs WHERE tenant_id = :tenant_id "
+                    "AND document_id = :document_id AND status = 'QUEUED' "
+                    "ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"tenant_id": tenant_id, "document_id": document_id},
+            ).first()
+            if run_row is not None:
+                headers: dict[str, str] = {"x-tenant-id": tenant_id}
+                correlation_id = event.get("correlation_id")
+                if isinstance(correlation_id, str) and correlation_id:
+                    headers["x-correlation-id"] = correlation_id
+                classify_task = app.tasks.get("ledgerops.documents.classify_and_extract")
+                if classify_task is not None:
+                    classify_task.apply_async(
+                        kwargs={
+                            "document_id": document_id,
+                            "run_id": str(run_row[0]),
+                        },
+                        headers=headers,
+                    )
+                else:
+                    logger.warning(
+                        "document.classify_task_unregistered",
+                        document_id=document_id,
+                        tenant_id=tenant_id,
+                    )
     finally:
         engine.dispose()
 

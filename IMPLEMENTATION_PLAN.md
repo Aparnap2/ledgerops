@@ -465,12 +465,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** every legal edge allowed, every illegal edge rejected with stable error code; no direct status writes outside the service.
 - **Phase:** UNIT · **Deps:** T-0.7
 
-### T-2.3 — Provider protocols + stub adapter — ⏳ TODO ← NEXT
+### T-2.3 — Provider protocols + stub adapter — ✅ DONE
 - **Scope:** `DocumentExtractor`/`OCRProvider`; fixture-driven stub keyed by sha256; classify + extract tasks persisting `extractions` with evidence, confidence, provider/model/prompt/schema versions.
 - **Accept:** deterministic stub output; malformed provider JSON → extraction rejected, document FAILED, no partial rows.
 - **Phase:** INTEGRATION · **Deps:** T-2.1,T-2.2,T-1.5
 
-### T-2.4 — OCR adapter + page evidence — ⏳ TODO
+### T-2.4 — OCR adapter + page evidence — ⏳ TODO ← NEXT
 - **Scope:** tesseract-based local OCR for PDF/image; page count, language, per-page text/blocks; multi-page evidence mapping.
 - **Accept:** multi-page fixture preserves page numbers on every field; scanned image produces text.
 - **Phase:** INTEGRATION · **Deps:** T-2.3

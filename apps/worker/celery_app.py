@@ -272,4 +272,5 @@ from apps.worker import document_tasks as _document_tasks  # noqa: E402,F401
 from apps.worker import email_tasks as _email_tasks  # noqa: E402,F401
 from apps.worker import integration_tasks as _integration_tasks  # noqa: E402,F401
 from apps.worker import outbox_tasks as _outbox_tasks  # noqa: E402,F401
+from apps.worker import processing_tasks as _processing_tasks  # noqa: E402,F401
 from apps.worker import tasks as _tasks  # noqa: E402,F401
