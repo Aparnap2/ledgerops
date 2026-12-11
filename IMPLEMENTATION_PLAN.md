@@ -470,7 +470,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** deterministic stub output; malformed provider JSON → extraction rejected, document FAILED, no partial rows.
 - **Phase:** INTEGRATION · **Deps:** T-2.1,T-2.2,T-1.5
 
-### T-2.4 — OCR adapter + page evidence — ⏳ TODO ← NEXT
+### T-2.4 — OCR adapter + page evidence — ✅ DONE
 - **Scope:** tesseract-based local OCR for PDF/image; page count, language, per-page text/blocks; multi-page evidence mapping.
 - **Accept:** multi-page fixture preserves page numbers on every field; scanned image produces text.
 - **Phase:** INTEGRATION · **Deps:** T-2.3

@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -13,6 +14,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     Text,
     UniqueConstraint,
     func,
@@ -231,6 +233,41 @@ class Extraction(UUIDPrimaryKeyMixin, Base):
         JSONB, nullable=False, server_default="{}"
     )
     processing_status: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class Classification(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "classifications"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            name="fv_classifications_tenant_document",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id"],
+            ["processing_runs.tenant_id", "processing_runs.id"],
+            name="fv_classifications_tenant_run",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "outcome IN ('CLASSIFIED', 'REVIEW_REQUIRED', 'UNSUPPORTED')",
+            name="ck_classifications_outcome",
+        ),
+        Index("idx_classifications_document", "tenant_id", "document_id", "created_at"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    run_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    document_type: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    outcome: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

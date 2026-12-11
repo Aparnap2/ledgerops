@@ -3,10 +3,12 @@
 ``classify_and_extract`` claims a QUEUED processing run, classifies the
 stored bytes through the configured provider, and then either:
 
-* parks the document in REVIEW_REQUIRED (UNKNOWN type or confidence below
+* persists the classification row and parks the document in
+  REVIEW_REQUIRED (unsupported type including UNKNOWN, or confidence below
   0.80 — never guess a type, never write the low-confidence value), or
-* persists the extraction row and moves the document to VALIDATING in one
-  transaction (insert first, then ``transition_document`` commits both).
+* sets ``document_type``, moves the document to EXTRACTING, and persists
+  the extraction row moving it to VALIDATING, each insert/transition pair
+  committed by ``transition_document`` in one transaction.
 
 Deterministic provider-output failures (``ProviderOutputError`` /
 ``ValidationError``) mark the run and document FAILED and return normally —
@@ -41,8 +43,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from apps.worker.celery_app import app
 from backend.application.services.document_transitions import transition_document
+from backend.domain.documents.classification import apply_classification
 from backend.domain.workflows.state_machine import DocumentStatus, TransitionContext
 from backend.infrastructure.ai.protocols import (
+    ClassificationResult,
     DocumentExtractor,
     ExtractionOutput,
     ProviderOutputError,
@@ -56,7 +60,6 @@ from backend.infrastructure.storage.base import StorageBackend
 
 logger = structlog.get_logger(__name__)
 
-_MIN_CLASSIFY_CONFIDENCE = Decimal("0.80")
 _SYSTEM_ACTOR = TransitionContext(actor_id=None, actor_type="SYSTEM", role=None)
 _DOCUMENT_COLUMNS = (
     "document_type, mime_type, original_filename, storage_key, sha256, status, client_id"
@@ -196,42 +199,67 @@ async def _transition(
             raise
 
 
-async def _set_document_type(
+async def _apply_classification(
     factory: async_sessionmaker[AsyncSession],
     *,
     tenant_id: uuid.UUID,
     document_id: uuid.UUID,
-    document_type: DocumentType,
-    target: DocumentStatus | None,
-) -> None:
-    """Write ``document_type``; with ``target`` the transition commits it too."""
+    run_id: uuid.UUID,
+    classification: ClassificationResult,
+    current_status: str,
+) -> str:
+    """Persist the classification row with its type update/transition.
+
+    ``CLASSIFIED`` sets ``document_type`` and, from CLASSIFYING, transitions
+    to EXTRACTING in the same transaction as the classification insert.
+    ``REVIEW_REQUIRED``/``UNSUPPORTED`` transition to REVIEW_REQUIRED
+    without setting ``document_type``. ``transition_document`` commits; the
+    EXTRACTING resume path (type not yet set) commits directly.
+    """
     async with factory() as session:
         await set_tenant_context(session, tenant_id)
         try:
-            await session.execute(
-                text(
-                    "UPDATE documents SET document_type = :dtype, updated_at = now() "
-                    "WHERE tenant_id = :t AND id = :d"
-                ),
-                {
-                    "dtype": document_type.value,
-                    "t": str(tenant_id),
-                    "d": str(document_id),
-                },
+            outcome = await apply_classification(
+                session,
+                tenant_id=tenant_id,
+                document_id=document_id,
+                run_id=run_id,
+                result=classification,
             )
-            if target is None:
-                await session.commit()
+            if outcome == "CLASSIFIED":
+                await session.execute(
+                    text(
+                        "UPDATE documents SET document_type = :dtype, updated_at = now() "
+                        "WHERE tenant_id = :t AND id = :d"
+                    ),
+                    {
+                        "dtype": classification.document_type.value,
+                        "t": str(tenant_id),
+                        "d": str(document_id),
+                    },
+                )
+                if current_status == "CLASSIFYING":
+                    await transition_document(
+                        session,
+                        tenant_id=tenant_id,
+                        actor=_SYSTEM_ACTOR,
+                        document_id=document_id,
+                        target=DocumentStatus.EXTRACTING,
+                    )
+                else:
+                    await session.commit()
             else:
                 await transition_document(
                     session,
                     tenant_id=tenant_id,
                     actor=_SYSTEM_ACTOR,
                     document_id=document_id,
-                    target=target,
+                    target=DocumentStatus.REVIEW_REQUIRED,
                 )
         except BaseException:
             await session.rollback()
             raise
+    return outcome
 
 
 async def _persist_extraction(
@@ -356,32 +384,25 @@ async def _classify_and_extract_async(
                     mime_type=str(document["mime_type"]),
                     content=content,
                 )
-                if (
-                    classification.document_type is DocumentType.UNKNOWN
-                    or classification.confidence < _MIN_CLASSIFY_CONFIDENCE
-                ):
-                    await _transition(
-                        factory,
-                        tenant_id=tenant_id,
-                        document_id=document_id,
-                        target=DocumentStatus.REVIEW_REQUIRED,
-                    )
+                outcome = await _apply_classification(
+                    factory,
+                    tenant_id=tenant_id,
+                    document_id=document_id,
+                    run_id=run_id,
+                    classification=classification,
+                    current_status=status,
+                )
+                if outcome != "CLASSIFIED":
                     logger.info(
                         "document.classify_extract.review_required",
                         document_id=str(document_id),
                         run_id=str(run_id),
                         classified_type=classification.document_type.value,
                         confidence=str(classification.confidence),
+                        outcome=outcome,
                     )
-                    return {"review_required": True}
+                    return {"review_required": True, "outcome": outcome}
                 document_type = classification.document_type
-                await _set_document_type(
-                    factory,
-                    tenant_id=tenant_id,
-                    document_id=document_id,
-                    document_type=document_type,
-                    target=DocumentStatus.EXTRACTING if status == "CLASSIFYING" else None,
-                )
                 status = "EXTRACTING"
 
             output = extractor.extract(
