@@ -502,7 +502,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M3 — Deterministic validation, duplicates, exceptions
 
-### T-3.1 — Rules engine core — ⏳ TODO
+### T-3.1 — Rules engine core — 🔄 IN PROGRESS (delegated)
 - **Scope:** rule protocol, registry by id+version, Decimal arithmetic, configurable tolerances, result serialization, `ruleset_version` frozen per run.
 - **Accept:** same input+version → byte-identical results; tolerance boundary tests; engine imports no LLM code.
 - **Phase:** UNIT · **Deps:** T-2.1
@@ -512,12 +512,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** spec §12.2 validation cases pass; mismatch → exception with evidence (expected/extracted/difference) and never a fraud claim.
 - **Phase:** UNIT · **Deps:** T-3.1
 
-### T-3.3 — Duplicate detection — ⏳ TODO
+### T-3.3 — Duplicate detection — 🔄 IN PROGRESS (delegated)
 - **Scope:** candidate scoring on sha256, supplier GSTIN, invoice number, date, amount, client; never auto-delete/reject; deterministic ordering.
 - **Accept:** exact hash + invoice match flagged; credit note / revised invoice stays reviewable; no deletion path exists.
 - **Phase:** UNIT · **Deps:** T-3.2
 
-### T-3.4 — Exception lifecycle — ⏳ TODO
+### T-3.4 — Exception lifecycle — 🔄 IN PROGRESS (delegated)
 - **Scope:** migration for `exceptions`; creation idempotent per (document, code, extraction version); state machine §6.3; resolution requires note; critical cannot be silently dismissed.
 - **Accept:** retry of same validation creates no duplicate OPEN exception; dismiss without note → 422; reopen emits audit.
 - **Phase:** INTEGRATION · **Deps:** T-3.3,T-0.7
