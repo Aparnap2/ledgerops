@@ -24,6 +24,7 @@ out/
 .data/
 /storage/
 *.log
+celerybeat-schedule*
 
 # OS / editor
 .DS_Store

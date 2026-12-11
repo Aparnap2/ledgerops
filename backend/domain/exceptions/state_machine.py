@@ -18,10 +18,17 @@ from enum import StrEnum
 from backend.infrastructure.errors import AppError
 
 __all__ = [
+    "TASK_TRANSITIONS",
     "TRANSITIONS",
     "ExceptionStatus",
+    "TaskStatus",
+    "assert_guard",
+    "assert_task_guard",
+    "assert_task_transition",
+    "assert_task_transition_guard",
     "assert_transition",
     "assert_transition_guard",
+    "can_task_transition",
     "can_transition",
 ]
 
@@ -133,3 +140,95 @@ def assert_transition_guard(
 
 # Document-machine naming alias: assert_guard is the document module's name.
 assert_guard = assert_transition_guard
+
+
+class TaskStatus(StrEnum):
+    """Lifecycle states of a tenant work task (spec section 6.4)."""
+
+    TODO = "TODO"
+    IN_PROGRESS = "IN_PROGRESS"
+    BLOCKED = "BLOCKED"
+    DONE = "DONE"
+    CANCELLED = "CANCELLED"
+
+
+TASK_TRANSITIONS: dict[TaskStatus, frozenset[TaskStatus]] = {
+    TaskStatus.TODO: frozenset({TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED}),
+    TaskStatus.IN_PROGRESS: frozenset({TaskStatus.BLOCKED, TaskStatus.DONE, TaskStatus.CANCELLED}),
+    TaskStatus.BLOCKED: frozenset({TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED}),
+    TaskStatus.DONE: frozenset(),
+    TaskStatus.CANCELLED: frozenset(),
+}
+
+
+def _coerce_task_status(value: TaskStatus | str) -> TaskStatus | None:
+    """Return the task status for ``value``, or ``None`` when it is unknown."""
+    if isinstance(value, TaskStatus):
+        return value
+    try:
+        return TaskStatus(str(value))
+    except ValueError:
+        return None
+
+
+def can_task_transition(current: TaskStatus | str, target: TaskStatus | str) -> bool:
+    """True exactly when the frozen task table permits ``current -> target``."""
+    current_status = _coerce_task_status(current)
+    target_status = _coerce_task_status(target)
+    if current_status is None or target_status is None:
+        return False
+    return target_status in TASK_TRANSITIONS[current_status]
+
+
+def assert_task_transition(current: TaskStatus | str, target: TaskStatus | str) -> None:
+    """Raise ``INVALID_TRANSITION`` (409) unless the frozen task table allows the edge."""
+    current_status = _coerce_task_status(current)
+    target_status = _coerce_task_status(target)
+    if (
+        current_status is None
+        or target_status is None
+        or not can_task_transition(current_status, target_status)
+    ):
+        raise AppError(
+            "INVALID_TRANSITION",
+            f"Task cannot move from {current!r} to {target!r}.",
+            status_code=409,
+        )
+
+
+def assert_task_transition_guard(
+    current: TaskStatus | str,
+    target: TaskStatus | str,
+    *,
+    cancelled_reason: str | None = None,
+    reason: str | None = None,
+) -> None:
+    """Business guards on top of the task transition table (spec section 6.4).
+
+    * ``CANCELLED`` (from any non-terminal state) requires a non-empty
+      recorded reason (``VALIDATION_ERROR`` 422 otherwise); ``reason`` is
+      accepted as an alias keyword for ``cancelled_reason``.
+    * Every other target carries no reason guard. ``current`` is accepted
+      for symmetry with ``assert_task_transition``.
+    """
+    del current
+    target_status = _coerce_task_status(target)
+    if target_status is None:
+        raise AppError(
+            "INVALID_TRANSITION",
+            f"Unknown target task status {target!r}.",
+            status_code=409,
+        )
+    effective_reason = cancelled_reason if cancelled_reason is not None else reason
+    if target_status is TaskStatus.CANCELLED and (
+        effective_reason is None or effective_reason.strip() == ""
+    ):
+        raise AppError(
+            "VALIDATION_ERROR",
+            "Cancelling a task requires a reason.",
+            status_code=422,
+        )
+
+
+# Task-machine naming alias, mirroring ``assert_guard`` above.
+assert_task_guard = assert_task_transition_guard

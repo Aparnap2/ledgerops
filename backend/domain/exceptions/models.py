@@ -1,10 +1,12 @@
 """Validation runs and review exceptions (T-3.4, migration 0018)."""
 
 import uuid
+from datetime import datetime
 from typing import Any, cast
 
 from sqlalchemy import (
     CheckConstraint,
+    DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -26,6 +28,7 @@ from backend.infrastructure.database.base import (
 __all__ = [
     "DocumentException",
     "ExceptionRecord",
+    "Task",
     "ValidationRun",
 ]
 
@@ -131,3 +134,57 @@ class ExceptionRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 # The table is ``exceptions``; ``DocumentException`` is the natural domain
 # name and is kept as an alias for callers that reach for it.
 DocumentException = ExceptionRecord
+
+# Migration 0019 adds UNIQUE (tenant_id, id) to exceptions (0018 omitted it)
+# so the composite foreign key from tasks has a target. The constraint is
+# registered here -- guarded, so a later model-side addition is a no-op --
+# to keep the metadata in step with the migrated schema.
+_exceptions_table = cast(Table, ExceptionRecord.__table__)
+if "uq_exceptions_tenant_id" not in {c.name for c in _exceptions_table.constraints}:
+    _exceptions_table.append_constraint(
+        UniqueConstraint("tenant_id", "id", name="uq_exceptions_tenant_id")
+    )
+
+
+class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A tenant work task (T-3.5, migration 0019; spec section 6.4)."""
+
+    __tablename__ = "tasks"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tasks_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            name="fv_tasks_tenant_document",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "exception_id"],
+            ["exceptions.tenant_id", "exceptions.id"],
+            name="fv_tasks_tenant_exception",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "status IN ('TODO', 'IN_PROGRESS', 'BLOCKED', 'DONE', 'CANCELLED')",
+            name="ck_tasks_status",
+        ),
+        Index("idx_tasks_tenant_status_due_at", "tenant_id", "status", "due_at"),
+        Index("idx_tasks_tenant_assignee_status", "tenant_id", "assignee_id", "status"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="TODO")
+    assignee_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    document_id: Mapped[uuid.UUID | None] = mapped_column()
+    exception_id: Mapped[uuid.UUID | None] = mapped_column()
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    cancelled_reason: Mapped[str | None] = mapped_column(Text)
