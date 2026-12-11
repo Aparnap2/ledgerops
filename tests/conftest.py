@@ -26,6 +26,23 @@ from tests.support import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _scrub_ai_provider_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Pin the stub provider for tests unless a test opts in explicitly.
+
+    A developer ``.env`` selecting OpenRouter (with a real key) must never
+    leak into the suite: force ``AI_PROVIDER=stub``, drop any
+    ``OPENROUTER_API_KEY``, and bust the cached settings around each test.
+    """
+    monkeypatch.setenv("AI_PROVIDER", "stub")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
+
+
 @pytest.fixture(scope="session")
 def test_database_url() -> URL:
     create_database(TEST_DB)

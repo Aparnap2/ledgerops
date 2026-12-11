@@ -267,6 +267,88 @@ async def test_malformed_extraction_json_fails_document_and_run(
     assert "ProviderOutputError" in str(run["error_type"])
 
 
+async def test_duplicate_delivery_after_success_does_not_reprocess(
+    extraction_env: tuple[AsyncClient, Settings],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    tmp_path: Path,
+    eager: None,
+) -> None:
+    api, _settings = extraction_env
+    evidenced = {
+        "supplier_name": {
+            "value": "Acme Supplies Pvt Ltd",
+            "page": 1,
+            "source_text": "Acme Supplies Pvt Ltd",
+            "confidence": "0.95",
+        },
+        "invoice_number": {
+            "value": "INV-1001",
+            "page": 1,
+            "source_text": "INV-1001",
+            "confidence": "0.98",
+        },
+        "invoice_date": {"value": "2026-12-01", "page": 1, "confidence": "0.90"},
+        "grand_total": {
+            "value": {"amount": "118.00", "currency": "INR"},
+            "page": 1,
+            "source_text": "118.00",
+            "confidence": "0.90",
+        },
+    }
+    _write_fixtures(
+        tmp_path,
+        {
+            PDF_SHA256: {
+                "document_type": "PURCHASE_INVOICE",
+                "confidence": "0.95",
+                "extraction_json": json.dumps(evidenced),
+            }
+        },
+    )
+    await _enter_firm(api, seeded_user)
+    uploaded = await _upload(api, seeded_user)
+    counts = _relay(test_database_url)
+    assert counts["done"] == 1
+
+    document, run, extractions = _pipeline_state(
+        test_database_url, seeded_user["tenant"], uploaded["id"]
+    )
+    assert run["status"] == "SUCCEEDED"
+    assert len(extractions) == 1
+
+    engine = create_engine(test_database_url)
+    try:
+        with engine.connect() as conn:
+            run_id = conn.execute(
+                text(
+                    "SELECT id FROM processing_runs WHERE document_id = :doc "
+                    "ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"doc": uploaded["id"]},
+            ).scalar_one()
+    finally:
+        engine.dispose()
+
+    task = celery_app.tasks["ledgerops.documents.classify_and_extract"]
+    result = task.apply_async(
+        kwargs={
+            "document_id": uploaded["id"],
+            "run_id": str(run_id),
+            "tenant_id": seeded_user["tenant"],
+        }
+    )
+    outcome = result.get(timeout=10)
+    assert outcome["already_finished"] is True
+
+    document, run, extractions = _pipeline_state(
+        test_database_url, seeded_user["tenant"], uploaded["id"]
+    )
+    assert document["status"] == "VALIDATING"
+    assert run["status"] == "SUCCEEDED"
+    assert len(extractions) == 1
+
+
 async def test_unknown_content_parks_document_in_review(
     extraction_env: tuple[AsyncClient, Settings],
     seeded_user: dict[str, str],

@@ -5,10 +5,12 @@ invoked with an argument list (never a shell), a fixed ``timeout``, and all
 scratch files live under a :class:`tempfile.TemporaryDirectory` that is
 removed on exit — on success and on failure alike.
 
-Failure taxonomy (see ``protocols``): a missing binary, a timeout, a
-non-zero exit, or an unsupported MIME type raises
-:class:`ProviderError` (transient/retryable-or-surfaceable), never a bare
-``OSError``/``TimeoutExpired`` leaked from :mod:`subprocess`.
+Failure taxonomy (see ``protocols``): a missing binary, an unsupported MIME
+type, or a PDF producing no pages raises :class:`ProviderConfigError`
+(permanent); a timeout or other ``OSError`` raises
+:class:`ProviderUnavailable` (retryable); a non-zero exit raises
+:class:`ProviderError`. Subprocess errors never leak bare
+``OSError``/``TimeoutExpired`` from :mod:`subprocess`.
 Page text is the subprocess stdout with trailing whitespace stripped;
 internal line breaks from the source layout are preserved.
 """
@@ -18,7 +20,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from backend.infrastructure.ai.protocols import OCRPage, OCRResult, ProviderError
+from backend.infrastructure.ai.protocols import (
+    OCRPage,
+    OCRResult,
+    ProviderConfigError,
+    ProviderError,
+    ProviderUnavailable,
+)
 
 __all__ = [
     "TesseractOCRProvider",
@@ -110,7 +118,7 @@ class TesseractOCRProvider:
             )
         if normalized == _PDF_MIME:
             return OCRResult(pages=self._ocr_pdf_bytes(content), language=self._language)
-        raise ProviderError(f"unsupported mime type for OCR: {mime_type!r}")
+        raise ProviderConfigError(f"unsupported mime type for OCR: {mime_type!r}")
 
     def _ocr_image_bytes(self, content: bytes, *, suffix: str) -> str:
         with tempfile.TemporaryDirectory() as tmp:
@@ -128,7 +136,7 @@ class TesseractOCRProvider:
             self._run_pdftoppm(pdf_path, prefix)
             image_paths = sorted(tmp_path.glob("page-*.png"), key=_page_sort_key)
             if not image_paths:
-                raise ProviderError("pdftoppm produced no page images for PDF content")
+                raise ProviderConfigError("pdftoppm produced no page images for PDF content")
             for index, image_path in enumerate(image_paths, start=1):
                 text = self._run_tesseract(image_path)
                 pages.append(OCRPage(page_number=index, text=text))
@@ -158,11 +166,13 @@ class TesseractOCRProvider:
                 timeout=self._timeout,
             )
         except FileNotFoundError as exc:
-            raise ProviderError(f"tesseract binary not found: {self._binary}") from exc
+            raise ProviderConfigError(f"tesseract binary not found: {self._binary}") from exc
         except subprocess.TimeoutExpired as exc:
-            raise ProviderError(f"tesseract timed out after {self._timeout}s") from exc
+            raise ProviderUnavailable(f"tesseract timed out after {self._timeout}s") from exc
         except OSError as exc:
-            raise ProviderError(f"failed to execute tesseract ({self._binary}): {exc}") from exc
+            raise ProviderUnavailable(
+                f"failed to execute tesseract ({self._binary}): {exc}"
+            ) from exc
         if completed.returncode != 0:
             logger.warning("tesseract failed exit_code=%s", completed.returncode)
             detail = _stderr_detail(completed.stderr or "")
@@ -195,11 +205,13 @@ class TesseractOCRProvider:
                 timeout=self._timeout,
             )
         except FileNotFoundError as exc:
-            raise ProviderError(f"pdftoppm binary not found: {self._pdftoppm_binary}") from exc
+            raise ProviderConfigError(
+                f"pdftoppm binary not found: {self._pdftoppm_binary}"
+            ) from exc
         except subprocess.TimeoutExpired as exc:
-            raise ProviderError(f"pdftoppm timed out after {self._timeout}s") from exc
+            raise ProviderUnavailable(f"pdftoppm timed out after {self._timeout}s") from exc
         except OSError as exc:
-            raise ProviderError(
+            raise ProviderUnavailable(
                 f"failed to execute pdftoppm ({self._pdftoppm_binary}): {exc}"
             ) from exc
         if completed.returncode != 0:

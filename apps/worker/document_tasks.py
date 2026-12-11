@@ -88,6 +88,7 @@ def process_intake(event: dict[str, Any]) -> dict[str, Any]:
                         kwargs={
                             "document_id": document_id,
                             "run_id": str(run_row[0]),
+                            "tenant_id": tenant_id,
                         },
                         headers=headers,
                     )

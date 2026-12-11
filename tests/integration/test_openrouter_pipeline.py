@@ -47,7 +47,7 @@ pytestmark = pytest.mark.integration
 
 PDF_BYTES = b"%PDF-1.7\n1 0 obj\n<<>>\nstream\nopenrouter-pipeline-body\nendstream\n"
 
-_OCR_TEXT = "Acme Supplies Pvt Ltd INV-1001 2026-12-01 Total 118.00"
+_OCR_TEXT = "Acme Supplies Pvt Ltd Buyer Co INV-1001 INR 100.00 9.00 118.00 2026-12-01"
 
 _CLASSIFY_CONTENT = json.dumps({"document_type": "PURCHASE_INVOICE", "confidence": "0.95"})
 
@@ -125,29 +125,65 @@ class _FakeOCRProvider:
         return OCRResult(pages=[OCRPage(page_number=1, text=_OCR_TEXT)], language="english")
 
 
+def _user_prompt_text(raw: bytes) -> str:
+    """User-message text from a chat-completions request body."""
+    try:
+        payload: Any = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    texts: list[str] = []
+    for message in payload.get("messages") or []:
+        if not isinstance(message, dict) or message.get("role") == "system":
+            continue
+        content = message.get("content")
+        if isinstance(content, list):
+            texts.extend(
+                str(part.get("text", ""))
+                for part in content
+                if isinstance(part, dict) and part.get("type") == "text"
+            )
+        elif isinstance(content, str):
+            texts.append(content)
+    return "".join(texts).lower()
+
+
 class _CannedOpenRouterHandler:
-    """``httpx.MockTransport`` handler serving canned chat completions."""
+    """``httpx.MockTransport`` handler serving canned chat completions.
+
+    ``mode`` scripts failures for the Gate V remediation tests:
+    ``"ok"`` (default), ``"401-classify"`` (401 on classify),
+    ``"transient-extract-once"`` (500 on the first extract only), and
+    ``"always-500"`` (500 on every call).
+    """
 
     def __init__(self) -> None:
         self.requests: list[str] = []
+        self.classify_calls = 0
+        self.extract_calls = 0
+        self.mode = "ok"
         self._call_count = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         text = request.content.decode("utf-8", errors="replace").lower()
         self.requests.append(text)
         self._call_count += 1
-        has_classify = "classify" in text
-        has_extract = "extract" in text
-        if has_extract and not has_classify:
-            content = _EXTRACT_CONTENT
-        elif has_classify and not has_extract:
-            content = _CLASSIFY_CONTENT
-        elif self._call_count == 1:
-            # Ambiguous prompt (both markers or neither): the pipeline
-            # always classifies before it extracts.
-            content = _CLASSIFY_CONTENT
+        user_text = _user_prompt_text(request.content)
+        is_classify = "classify" in user_text
+        if is_classify:
+            self.classify_calls += 1
         else:
-            content = _EXTRACT_CONTENT
+            self.extract_calls += 1
+
+        if self.mode == "always-500":
+            return httpx.Response(500, json={"error": {"message": "boom", "code": 500}})
+        if self.mode == "401-classify" and is_classify:
+            return httpx.Response(401, json={"error": {"message": "bad key", "code": 401}})
+        if self.mode == "transient-extract-once" and not is_classify and self.extract_calls == 1:
+            return httpx.Response(500, json={"error": {"message": "boom", "code": 500}})
+
+        content = _CLASSIFY_CONTENT if is_classify else _EXTRACT_CONTENT
         return httpx.Response(
             200,
             json={
@@ -225,6 +261,8 @@ async def openrouter_env(
             ocr_provider=_FakeOCRProvider(),
             http_client=http_client or httpx.Client(transport=httpx.MockTransport(handler)),
             backoff_base_seconds=0.01,
+            # Celery owns retries, exactly like the real factory.
+            max_retries=0,
         )
 
     async with _client(test_database_url, tmp_path) as (client, settings):
@@ -319,7 +357,8 @@ def _pipeline_state(
                 conn.execute(
                     text(
                         "SELECT provider, model_name, prompt_version, schema_version, "
-                        "extracted_data, confidence_data, processing_status FROM extractions "
+                        "extracted_data, confidence_data, processing_status, cost_usd, latency_ms "
+                        "FROM extractions "
                         "WHERE tenant_id = :t AND document_id = :doc"
                     ),
                     {"t": tenant_id, "doc": document_id},
@@ -369,6 +408,199 @@ async def test_openrouter_pipeline_extracts_and_validates(
     assert extraction["extracted_data"]["grand_total"]["value"]["amount"] == "118.00"
     assert extraction["extracted_data"]["grand_total"]["value"]["currency"] == "INR"
     assert extraction["extracted_data"]["lines"][0]["total_amount"]["amount"] == "100.00"
+    # Gate V cost/latency capture persisted from the provider response.
+    from decimal import Decimal
+
+    assert extraction["cost_usd"] == Decimal("0.0025")
+    assert isinstance(extraction["latency_ms"], int) and extraction["latency_ms"] >= 0
+
+
+def _provider_calls(
+    test_database_url: URL, tenant_id: str, document_id: str
+) -> list[dict[str, Any]]:
+    engine = create_engine(test_database_url)
+    try:
+        with engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    text(
+                        "SELECT pc.operation, pc.status, pc.error_type, pc.attempts, "
+                        "pc.cost_usd, pc.served_model FROM provider_calls pc "
+                        "JOIN processing_runs pr ON pr.id = pc.run_id "
+                        "WHERE pc.tenant_id = :t AND pr.document_id = :doc "
+                        "ORDER BY pc.created_at, pc.operation"
+                    ),
+                    {"t": tenant_id, "doc": document_id},
+                )
+                .mappings()
+                .all()
+            )
+            return [dict(row) for row in rows]
+    finally:
+        engine.dispose()
+
+
+def _dlq_rows(test_database_url: URL, tenant_id: str) -> list[dict[str, Any]]:
+    engine = create_engine(test_database_url)
+    try:
+        with engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    text(
+                        "SELECT tenant_id, task_name, exception_type, attempts "
+                        "FROM dead_letter_tasks WHERE tenant_id = :t ORDER BY created_at"
+                    ),
+                    {"t": tenant_id},
+                )
+                .mappings()
+                .all()
+            )
+            return [dict(row) for row in rows]
+    finally:
+        engine.dispose()
+
+
+async def test_401_classify_fails_terminally_without_dlq_or_retry(
+    openrouter_env: tuple[AsyncClient, Settings, _CannedOpenRouterHandler],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    api, _settings_obj, handler = openrouter_env
+    handler.mode = "401-classify"
+    await _enter_firm(api, seeded_user)
+    uploaded = await _upload(api, seeded_user)
+
+    counts = _relay(test_database_url)
+    assert counts["done"] == 1
+
+    document, run, extractions = _pipeline_state(
+        test_database_url, seeded_user["tenant"], uploaded["id"]
+    )
+    assert document["status"] == "FAILED"
+    assert run["status"] == "FAILED"
+    assert run["error_type"] == "ProviderConfigError"
+    assert extractions == []
+    assert handler.classify_calls == 1
+    assert handler.extract_calls == 0
+    assert len(handler.requests) == 1
+    assert _dlq_rows(test_database_url, seeded_user["tenant"]) == []
+    calls = _provider_calls(test_database_url, seeded_user["tenant"], uploaded["id"])
+    assert len(calls) == 1
+    assert calls[0]["operation"] == "CLASSIFY"
+    assert calls[0]["status"] == "FAILED"
+    assert calls[0]["error_type"] == "ProviderConfigError"
+    assert calls[0]["attempts"] == 1
+
+
+async def test_transient_extract_failure_resumes_without_reclassifying(
+    openrouter_env: tuple[AsyncClient, Settings, _CannedOpenRouterHandler],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    api, _settings_obj, handler = openrouter_env
+    handler.mode = "transient-extract-once"
+    await _enter_firm(api, seeded_user)
+    uploaded = await _upload(api, seeded_user)
+
+    counts = _relay(test_database_url)
+    assert counts["done"] == 1
+
+    document, run, extractions = _pipeline_state(
+        test_database_url, seeded_user["tenant"], uploaded["id"]
+    )
+    assert document["status"] == "VALIDATING"
+    assert run["status"] == "SUCCEEDED"
+    assert len(extractions) == 1
+    # Classify ran exactly once; the Celery retry resumed from EXTRACTING.
+    assert handler.classify_calls == 1
+    assert handler.extract_calls == 2
+
+
+async def test_always_500_exhausts_retries_terminally_with_dlq(
+    openrouter_env: tuple[AsyncClient, Settings, _CannedOpenRouterHandler],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    api, _settings_obj, handler = openrouter_env
+    handler.mode = "always-500"
+    await _enter_firm(api, seeded_user)
+    uploaded = await _upload(api, seeded_user)
+
+    counts = _relay(test_database_url)
+    assert counts["done"] == 1
+
+    document, run, extractions = _pipeline_state(
+        test_database_url, seeded_user["tenant"], uploaded["id"]
+    )
+    assert document["status"] == "FAILED"
+    assert run["status"] == "FAILED"
+    assert extractions == []
+    assert handler.classify_calls == 4  # 1 initial + 3 Celery retries
+    assert handler.extract_calls == 0
+
+    dlq = _dlq_rows(test_database_url, seeded_user["tenant"])
+    assert len(dlq) == 1
+    assert dlq[0]["task_name"] == "ledgerops.documents.classify_and_extract"
+    assert dlq[0]["exception_type"] == "ProviderUnavailable"
+
+    calls = _provider_calls(test_database_url, seeded_user["tenant"], uploaded["id"])
+    assert len(calls) == 4
+    assert all(
+        call["operation"] == "CLASSIFY"
+        and call["status"] == "FAILED"
+        and call["error_type"] == "ProviderUnavailable"
+        for call in calls
+    )
+
+
+async def test_duplicate_delivery_after_success_is_already_finished(
+    openrouter_env: tuple[AsyncClient, Settings, _CannedOpenRouterHandler],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    api, _settings_obj, handler = openrouter_env
+    await _enter_firm(api, seeded_user)
+    uploaded = await _upload(api, seeded_user)
+    counts = _relay(test_database_url)
+    assert counts["done"] == 1
+    assert handler.classify_calls == 1
+
+    engine = create_engine(test_database_url)
+    try:
+        with engine.connect() as conn:
+            run_id = conn.execute(
+                text(
+                    "SELECT id FROM processing_runs WHERE document_id = :doc "
+                    "ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"doc": uploaded["id"]},
+            ).scalar_one()
+    finally:
+        engine.dispose()
+
+    task = celery_app.tasks["ledgerops.documents.classify_and_extract"]
+    result = task.apply_async(
+        kwargs={
+            "document_id": uploaded["id"],
+            "run_id": str(run_id),
+            "tenant_id": seeded_user["tenant"],
+        }
+    )
+    outcome = result.get(timeout=10)
+    assert outcome["already_finished"] is True
+    assert handler.classify_calls == 1
+    assert len(handler.requests) == 2
+
+    document, run, extractions = _pipeline_state(
+        test_database_url, seeded_user["tenant"], uploaded["id"]
+    )
+    assert document["status"] == "VALIDATING"
+    assert run["status"] == "SUCCEEDED"
+    assert len(extractions) == 1
 
 
 def _settings(**overrides: Any) -> Settings:

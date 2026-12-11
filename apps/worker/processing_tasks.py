@@ -31,11 +31,13 @@ import asyncio
 import json
 import threading
 import uuid
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import structlog
-from contracts.extraction.models import DocumentType, EvidencedInvoiceExtraction
+from contracts.extraction.models import SCHEMA_VERSION, DocumentType, EvidencedInvoiceExtraction
 from pydantic import ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
@@ -51,6 +53,8 @@ from backend.infrastructure.ai.protocols import (
     ClassificationResult,
     DocumentExtractor,
     ExtractionOutput,
+    ProviderConfigError,
+    ProviderError,
     ProviderOutputError,
 )
 from backend.infrastructure.config import Settings, get_settings
@@ -73,19 +77,22 @@ def _owner_engine() -> Engine:
 
 
 def _mark_run_running(
-    engine: Engine, *, document_id: str, run_id: str
+    engine: Engine, *, document_id: str, run_id: str, retries: int = 0
 ) -> tuple[uuid.UUID, uuid.UUID] | dict[str, Any]:
-    """Claim a QUEUED/RUNNING run as RUNNING (owner engine, no RLS).
+    """Claim a QUEUED run as RUNNING via CAS (owner engine, no RLS).
 
-    Returns ``(tenant_id, document_version_id)`` when the run was claimed, or
-    a skip-marker dict when the run is missing or already terminal.
+    Returns ``(tenant_id, document_version_id)`` when the run was claimed
+    (or taken over), or a skip-marker dict when the run is missing, already
+    terminal, or freshly RUNNING under a duplicate delivery. A Celery retry
+    (``retries > 0``) or a RUNNING run untouched for over 10 minutes is
+    taken over with its ``started_at`` preserved.
     """
     with engine.begin() as conn:
         row = (
             conn.execute(
                 text(
-                    "SELECT tenant_id, document_version_id, status FROM processing_runs "
-                    "WHERE id = :run AND document_id = :doc"
+                    "SELECT tenant_id, document_version_id, status, started_at "
+                    "FROM processing_runs WHERE id = :run AND document_id = :doc"
                 ),
                 {"run": run_id, "doc": document_id},
             )
@@ -108,14 +115,73 @@ def _mark_run_running(
                 run_status=status,
             )
             return {"already_finished": True, "status": status}
-        conn.execute(
-            text(
-                "UPDATE processing_runs SET status = 'RUNNING', started_at = now(), "
-                "updated_at = now() WHERE id = :run"
-            ),
-            {"run": run_id},
+        if status == "QUEUED":
+            claimed = (
+                conn.execute(
+                    text(
+                        "UPDATE processing_runs SET status = 'RUNNING', "
+                        "started_at = COALESCE(started_at, now()), updated_at = now() "
+                        "WHERE id = :run AND document_id = :doc AND status = 'QUEUED' "
+                        "RETURNING tenant_id, document_version_id"
+                    ),
+                    {"run": run_id, "doc": document_id},
+                )
+                .mappings()
+                .first()
+            )
+            if claimed is not None:
+                return (
+                    uuid.UUID(str(claimed["tenant_id"])),
+                    uuid.UUID(str(claimed["document_version_id"])),
+                )
+            # Lost the CAS race: fall through to the RUNNING handling below.
+            row = (
+                conn.execute(
+                    text(
+                        "SELECT tenant_id, document_version_id, status, started_at "
+                        "FROM processing_runs WHERE id = :run AND document_id = :doc"
+                    ),
+                    {"run": run_id, "doc": document_id},
+                )
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return {"missing": True}
+            status = str(row["status"])
+            if status in ("SUCCEEDED", "FAILED", "SUPERSEDED"):
+                return {"already_finished": True, "status": status}
+        # RUNNING: takeover only for a Celery retry or a stale run.
+        started_at = row["started_at"]
+        stale = started_at is None
+        if isinstance(started_at, datetime):
+            aware = started_at if started_at.tzinfo is not None else started_at.replace(tzinfo=UTC)
+            stale = aware < datetime.now(UTC) - timedelta(minutes=10)
+        if retries > 0 or stale:
+            taken = (
+                conn.execute(
+                    text(
+                        "UPDATE processing_runs SET status = 'RUNNING', updated_at = now() "
+                        "WHERE id = :run AND document_id = :doc AND status = 'RUNNING' "
+                        "RETURNING tenant_id, document_version_id"
+                    ),
+                    {"run": run_id, "doc": document_id},
+                )
+                .mappings()
+                .first()
+            )
+            if taken is not None:
+                return (
+                    uuid.UUID(str(taken["tenant_id"])),
+                    uuid.UUID(str(taken["document_version_id"])),
+                )
+            return {"already_running": True}
+        logger.info(
+            "document.classify_extract.run_already_running",
+            document_id=document_id,
+            run_id=run_id,
         )
-        return (uuid.UUID(str(row["tenant_id"])), uuid.UUID(str(row["document_version_id"])))
+        return {"already_running": True}
 
 
 def _finish_run(
@@ -139,6 +205,133 @@ def _finish_run(
                 "error_message": error_message,
                 "run": run_id,
             },
+        )
+
+
+def _mark_run_and_document_failed(
+    engine: Engine,
+    *,
+    tenant_id: uuid.UUID,
+    document_id: str,
+    run_id: str,
+    error_type: str,
+    error_message: str,
+) -> None:
+    """Terminal failure marking on retry exhaustion (owner engine, one txn).
+
+    Marks the run FAILED, moves the document to FAILED when it is in a
+    pre-terminal processing status, and writes the matching audit row in
+    the same transaction. Direct SQL (not the async transition service)
+    because this runs in the sync Celery wrapper.
+    """
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE processing_runs SET status = 'FAILED', finished_at = now(), "
+                "updated_at = now(), error_type = :error_type, "
+                "error_message = :error_message WHERE id = :run"
+            ),
+            {
+                "error_type": error_type[:_MAX_ERROR_CHARS],
+                "error_message": error_message[:_MAX_ERROR_CHARS],
+                "run": run_id,
+            },
+        )
+        before = (
+            conn.execute(
+                text("SELECT status FROM documents WHERE tenant_id = :t AND id = :doc"),
+                {"t": str(tenant_id), "doc": document_id},
+            )
+            .mappings()
+            .first()
+        )
+        if before is None:
+            return
+        before_status = str(before["status"])
+        updated = conn.execute(
+            text(
+                "UPDATE documents SET status = 'FAILED', updated_at = now() "
+                "WHERE tenant_id = :t AND id = :doc "
+                "AND status IN ('CLASSIFYING', 'EXTRACTING', 'VALIDATING')"
+            ),
+            {"t": str(tenant_id), "doc": document_id},
+        )
+        if updated.rowcount:
+            conn.execute(
+                text(
+                    "INSERT INTO audit_events "
+                    "(tenant_id, actor_type, actor_id, action, resource_type, resource_id, "
+                    " before_data, after_data) "
+                    "VALUES (:t, 'SYSTEM', NULL, 'document.status_changed', 'document', "
+                    " :doc, CAST(:before AS jsonb), CAST(:after AS jsonb))"
+                ),
+                {
+                    "t": str(tenant_id),
+                    "doc": document_id,
+                    "before": json.dumps({"status": before_status}),
+                    "after": json.dumps(
+                        {
+                            "status": "FAILED",
+                            "error_type": error_type[:_MAX_ERROR_CHARS],
+                            "error_message": error_message[:_MAX_ERROR_CHARS],
+                        }
+                    ),
+                },
+            )
+
+
+def _record_provider_calls(
+    engine: Engine,
+    *,
+    tenant_id: uuid.UUID,
+    run_id: str,
+    stats: list[dict[str, Any]],
+) -> None:
+    """Best-effort provider-call ledger inserts; failures never mask flow."""
+    if not stats:
+        return
+    try:
+        with engine.begin() as conn:
+            for entry in stats:
+                cost = entry.get("cost_usd")
+                attempts = entry.get("attempts")
+                conn.execute(
+                    text(
+                        "INSERT INTO provider_calls "
+                        "(tenant_id, run_id, operation, provider, requested_model, "
+                        " served_model, prompt_version, schema_version, tokens_in, "
+                        " tokens_out, cost_usd, latency_ms, attempts, status, error_type) "
+                        "VALUES (:t, :run, :operation, :provider, :requested, :served, "
+                        " :prompt, :schema, :tokens_in, :tokens_out, :cost_usd, "
+                        " :latency_ms, :attempts, :status, :error_type)"
+                    ),
+                    {
+                        "t": str(tenant_id),
+                        "run": run_id,
+                        "operation": str(entry.get("operation") or "CLASSIFY"),
+                        "provider": str(entry.get("provider") or "unknown"),
+                        "requested": entry.get("requested_model") or None,
+                        "served": entry.get("served_model") or None,
+                        "prompt": entry.get("prompt_version") or None,
+                        "schema": entry.get("schema_version") or None,
+                        "tokens_in": entry.get("tokens_in"),
+                        "tokens_out": entry.get("tokens_out"),
+                        "cost_usd": cost,
+                        "latency_ms": entry.get("latency_ms"),
+                        "attempts": int(attempts) if attempts else 1,
+                        "status": str(entry.get("status") or "SUCCEEDED"),
+                        "error_type": (
+                            str(entry.get("error_type"))[:_MAX_ERROR_CHARS]
+                            if entry.get("error_type")
+                            else None
+                        ),
+                    },
+                )
+    except Exception:  # ledger is best-effort by design
+        logger.warning(
+            "document.provider_calls_record_failed",
+            run_id=run_id,
+            exc_info=True,
         )
 
 
@@ -282,10 +475,11 @@ async def _persist_extraction(
                         "INSERT INTO extractions "
                         "(tenant_id, document_id, document_version_id, run_id, provider, "
                         " model_name, prompt_version, schema_version, extracted_data, "
-                        " confidence_data, processing_status) "
+                        " confidence_data, processing_status, cost_usd, latency_ms) "
                         "VALUES (:t, :doc, :ver, :run, :provider, :model, :prompt, "
                         " :schema, CAST(:extracted AS jsonb), "
-                        " CAST(:confidence AS jsonb), 'SUCCEEDED') RETURNING id"
+                        " CAST(:confidence AS jsonb), 'SUCCEEDED', :cost_usd, :latency_ms) "
+                        "RETURNING id"
                     ),
                     {
                         "t": str(tenant_id),
@@ -298,6 +492,8 @@ async def _persist_extraction(
                         "schema": output.metadata.schema_version,
                         "extracted": json.dumps(output.extraction.model_dump(mode="json")),
                         "confidence": json.dumps(_confidence_data(output.extraction)),
+                        "cost_usd": str(output.cost_usd) if output.cost_usd is not None else None,
+                        "latency_ms": output.latency_ms,
                     },
                 )
             ).scalar_one()
@@ -338,6 +534,140 @@ async def _transition_to_failed(
             )
 
 
+async def _load_extraction_id_for_run(
+    factory: async_sessionmaker[AsyncSession], *, tenant_id: uuid.UUID, run_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The extraction persisted for this run, when one exists."""
+    async with factory() as session:
+        await set_tenant_context(session, tenant_id)
+        row = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT id FROM extractions WHERE tenant_id = :t AND run_id = :run "
+                        "ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"t": str(tenant_id), "run": str(run_id)},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        await session.commit()
+    return uuid.UUID(str(row["id"])) if row is not None else None
+
+
+async def _fail_extraction_and_document(
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    tenant_id: uuid.UUID,
+    document_id: uuid.UUID,
+    extraction_id: uuid.UUID,
+) -> None:
+    """Mark the extraction FAILED and transition the document, one txn.
+
+    The extraction update precedes the transition call in the same session;
+    ``transition_document`` commits both together.
+    """
+    async with factory() as session:
+        await set_tenant_context(session, tenant_id)
+        try:
+            await session.execute(
+                text(
+                    "UPDATE extractions SET processing_status = 'FAILED' "
+                    "WHERE tenant_id = :t AND id = :e"
+                ),
+                {"t": str(tenant_id), "e": str(extraction_id)},
+            )
+            await transition_document(
+                session,
+                tenant_id=tenant_id,
+                actor=_SYSTEM_ACTOR,
+                document_id=document_id,
+                target=DocumentStatus.FAILED,
+            )
+        except AppError as exc:
+            await session.rollback()
+            logger.warning(
+                "document.classify_extract.failed_transition_skipped",
+                document_id=str(document_id),
+                extraction_id=str(extraction_id),
+                error_code=exc.code,
+                detail=str(exc),
+            )
+        except BaseException:
+            await session.rollback()
+            raise
+
+
+async def _validate_extraction(
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    tenant_id: uuid.UUID,
+    document_id: uuid.UUID,
+    run_id: uuid.UUID,
+    extraction_id: uuid.UUID,
+    stats: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Run deterministic validation; AppError/ValidationError is terminal.
+
+    Other exceptions propagate (Celery retries; the resume path re-enters
+    here from VALIDATING/REVIEW_REQUIRED).
+    """
+    try:
+        async with factory() as session:
+            await set_tenant_context(session, tenant_id)
+            try:
+                validation_result = await run_validation(
+                    session,
+                    tenant_id=tenant_id,
+                    document_id=document_id,
+                    extraction_id=extraction_id,
+                )
+            except BaseException:
+                await session.rollback()
+                raise
+    except (AppError, ValidationError) as exc:
+        await _fail_extraction_and_document(
+            factory,
+            tenant_id=tenant_id,
+            document_id=document_id,
+            extraction_id=extraction_id,
+        )
+        logger.warning(
+            "document.classify_extract.validation_failed",
+            document_id=str(document_id),
+            run_id=str(run_id),
+            extraction_id=str(extraction_id),
+            error_type=type(exc).__name__,
+            error_message=str(exc)[:_MAX_ERROR_CHARS],
+        )
+        return {
+            "failed": True,
+            "error_type": type(exc).__name__,
+            "error_message": str(exc)[:_MAX_ERROR_CHARS],
+        }
+    except Exception as exc:
+        # Carry the provider-call stats out on the exception for the ledger.
+        with suppress(Exception):
+            exc.provider_call_stats = list(stats)  # type: ignore[attr-defined]
+        raise
+    logger.info(
+        "document.classify_extract.validated",
+        document_id=str(document_id),
+        run_id=str(run_id),
+        extraction_id=str(extraction_id),
+        validation_passed=validation_result.passed,
+        issue_count=len(validation_result.issues),
+    )
+    return {
+        "processed": True,
+        "extraction_id": str(extraction_id),
+        "validation_passed": validation_result.passed,
+        "issue_count": len(validation_result.issues),
+    }
+
+
 async def _classify_and_extract_async(
     settings: Settings,
     *,
@@ -347,13 +677,74 @@ async def _classify_and_extract_async(
     document_version_id: uuid.UUID,
     storage: StorageBackend,
     extractor: DocumentExtractor,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     engine = create_async_engine(settings.database_url)
     factory: async_sessionmaker[AsyncSession] = async_sessionmaker(engine, expire_on_commit=False)
+    stats: list[dict[str, Any]] = []
+    provider_name = settings.ai_provider.strip().lower()
+    requested_model = settings.model_name or None
+
+    def _error_stats(operation: str, exc: BaseException) -> dict[str, Any]:
+        return {
+            "operation": operation,
+            "provider": provider_name,
+            "requested_model": requested_model,
+            "served_model": getattr(exc, "served_model", None),
+            "prompt_version": "openrouter-v1" if provider_name == "openrouter" else None,
+            "schema_version": SCHEMA_VERSION,
+            "tokens_in": getattr(exc, "tokens_in", None),
+            "tokens_out": getattr(exc, "tokens_out", None),
+            "cost_usd": getattr(exc, "cost_usd", None),
+            "latency_ms": getattr(exc, "latency_ms", None),
+            "attempts": getattr(exc, "attempts", None) or 1,
+            "status": "FAILED",
+            "error_type": type(exc).__name__,
+        }
+
+    def _attach_stats(exc: BaseException) -> None:
+        with suppress(Exception):
+            exc.provider_call_stats = list(stats)  # type: ignore[attr-defined]
+
     try:
         try:
             document = await _load_document(factory, tenant_id=tenant_id, document_id=document_id)
             status = str(document["status"])
+            if status == "FAILED":
+                return (
+                    {
+                        "failed": True,
+                        "error_type": "DocumentFailed",
+                        "error_message": "document is FAILED",
+                    },
+                    stats,
+                )
+            if status in ("VALIDATING", "REVIEW_REQUIRED"):
+                # Resume: never re-classify or re-extract, and never blanket-
+                # succeed. Without an extraction this is the classification
+                # park (REVIEW_REQUIRED); with one, (re)run validation.
+                extraction_id = await _load_extraction_id_for_run(
+                    factory, tenant_id=tenant_id, run_id=run_id
+                )
+                if extraction_id is None:
+                    if status == "REVIEW_REQUIRED":
+                        return ({"review_required": True}, stats)
+                    return (
+                        {
+                            "failed": True,
+                            "error_type": "ProviderOutputError",
+                            "error_message": "document is VALIDATING without an extraction",
+                        },
+                        stats,
+                    )
+                result = await _validate_extraction(
+                    factory,
+                    tenant_id=tenant_id,
+                    document_id=document_id,
+                    run_id=run_id,
+                    extraction_id=extraction_id,
+                    stats=stats,
+                )
+                return (result, stats)
             if status not in ("RECEIVED", "CLASSIFYING", "EXTRACTING"):
                 logger.info(
                     "document.classify_extract.skipped",
@@ -361,7 +752,7 @@ async def _classify_and_extract_async(
                     run_id=str(run_id),
                     status=status,
                 )
-                return {"skipped": True, "status": status}
+                return ({"skipped": True, "status": status}, stats)
             if status == "RECEIVED":
                 await _transition(
                     factory,
@@ -380,10 +771,34 @@ async def _classify_and_extract_async(
                 except ValueError:
                     document_type = None
             if document_type is None:
-                classification = extractor.classify(
-                    filename=str(document["original_filename"]),
-                    mime_type=str(document["mime_type"]),
-                    content=content,
+                try:
+                    classification = extractor.classify(
+                        filename=str(document["original_filename"]),
+                        mime_type=str(document["mime_type"]),
+                        content=content,
+                    )
+                except ProviderError as exc:
+                    stats.append(_error_stats("CLASSIFY", exc))
+                    _attach_stats(exc)
+                    raise
+                stats.append(
+                    {
+                        "operation": "CLASSIFY",
+                        "provider": provider_name,
+                        "requested_model": requested_model,
+                        "served_model": classification.served_model,
+                        "prompt_version": "openrouter-v1"
+                        if provider_name == "openrouter"
+                        else None,
+                        "schema_version": SCHEMA_VERSION,
+                        "tokens_in": classification.tokens_in,
+                        "tokens_out": classification.tokens_out,
+                        "cost_usd": classification.cost_usd,
+                        "latency_ms": classification.latency_ms,
+                        "attempts": classification.attempts or 1,
+                        "status": "SUCCEEDED",
+                        "error_type": None,
+                    }
                 )
                 outcome = await _apply_classification(
                     factory,
@@ -402,14 +817,38 @@ async def _classify_and_extract_async(
                         confidence=str(classification.confidence),
                         outcome=outcome,
                     )
-                    return {"review_required": True, "outcome": outcome}
+                    return ({"review_required": True, "outcome": outcome}, stats)
                 document_type = classification.document_type
                 status = "EXTRACTING"
 
-            output = extractor.extract(
-                document_type=document_type,
-                filename=str(document["original_filename"]),
-                content=content,
+            try:
+                output = extractor.extract(
+                    document_type=document_type,
+                    filename=str(document["original_filename"]),
+                    content=content,
+                )
+            except ProviderError as exc:
+                entry = _error_stats("EXTRACT", exc)
+                entry["provider"] = provider_name
+                stats.append(entry)
+                _attach_stats(exc)
+                raise
+            stats.append(
+                {
+                    "operation": "EXTRACT",
+                    "provider": output.metadata.provider or provider_name,
+                    "requested_model": output.metadata.model_name or requested_model,
+                    "served_model": output.served_model,
+                    "prompt_version": output.metadata.prompt_version,
+                    "schema_version": output.metadata.schema_version,
+                    "tokens_in": output.tokens_in,
+                    "tokens_out": output.tokens_out,
+                    "cost_usd": output.cost_usd,
+                    "latency_ms": output.latency_ms,
+                    "attempts": output.attempts or 1,
+                    "status": "SUCCEEDED",
+                    "error_type": None,
+                }
             )
             extraction_id = await _persist_extraction(
                 factory,
@@ -429,51 +868,19 @@ async def _classify_and_extract_async(
             )
             # T-3.4: deterministic validation in the same async flow. The
             # document is VALIDATING (committed by _persist_extraction);
-            # a failure here takes the provider-failure path below --
-            # document FAILED, run FAILED, logged -- never a silent pass.
-            try:
-                async with factory() as session:
-                    await set_tenant_context(session, tenant_id)
-                    try:
-                        validation_result = await run_validation(
-                            session,
-                            tenant_id=tenant_id,
-                            document_id=document_id,
-                            extraction_id=extraction_id,
-                        )
-                    except BaseException:
-                        await session.rollback()
-                        raise
-            except Exception as exc:
-                await _transition_to_failed(factory, tenant_id=tenant_id, document_id=document_id)
-                logger.warning(
-                    "document.classify_extract.validation_failed",
-                    document_id=str(document_id),
-                    run_id=str(run_id),
-                    extraction_id=str(extraction_id),
-                    error_type=type(exc).__name__,
-                    error_message=str(exc)[:_MAX_ERROR_CHARS],
-                )
-                return {
-                    "failed": True,
-                    "error_type": type(exc).__name__,
-                    "error_message": str(exc)[:_MAX_ERROR_CHARS],
-                }
-            logger.info(
-                "document.classify_extract.validated",
-                document_id=str(document_id),
-                run_id=str(run_id),
-                extraction_id=str(extraction_id),
-                validation_passed=validation_result.passed,
-                issue_count=len(validation_result.issues),
+            # AppError/ValidationError takes the terminal FAILED path
+            # (extraction marked FAILED too), other errors propagate for
+            # Celery retry/resume. Issues are handled inside run_validation.
+            validation_outcome = await _validate_extraction(
+                factory,
+                tenant_id=tenant_id,
+                document_id=document_id,
+                run_id=run_id,
+                extraction_id=extraction_id,
+                stats=stats,
             )
-            return {
-                "processed": True,
-                "extraction_id": str(extraction_id),
-                "validation_passed": validation_result.passed,
-                "issue_count": len(validation_result.issues),
-            }
-        except (ProviderOutputError, ValidationError) as exc:
+            return (validation_outcome, stats)
+        except (ProviderConfigError, ProviderOutputError, ValidationError) as exc:
             await _transition_to_failed(factory, tenant_id=tenant_id, document_id=document_id)
             logger.warning(
                 "document.classify_extract.provider_output_failed",
@@ -482,11 +889,17 @@ async def _classify_and_extract_async(
                 error_type=type(exc).__name__,
                 error_message=str(exc)[:_MAX_ERROR_CHARS],
             )
-            return {
-                "failed": True,
-                "error_type": type(exc).__name__,
-                "error_message": str(exc)[:_MAX_ERROR_CHARS],
-            }
+            return (
+                {
+                    "failed": True,
+                    "error_type": type(exc).__name__,
+                    "error_message": str(exc)[:_MAX_ERROR_CHARS],
+                },
+                stats,
+            )
+        except BaseException as exc:
+            _attach_stats(exc)
+            raise
     finally:
         await engine.dispose()
 
@@ -500,61 +913,135 @@ def _run_async_flow(
     document_version_id: uuid.UUID,
     storage: StorageBackend,
     extractor: DocumentExtractor,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run the async flow via ``asyncio.run`` on a fresh thread.
 
     A Celery worker thread has no running loop, but eager execution inside
     an async test (relay → intake → classify) does: ``asyncio.run`` there
     raises, so the flow gets its own thread exactly like a real worker.
+    Returns ``(result, provider_call_stats)``; on failure the stats ride on
+    the raised exception as ``provider_call_stats``.
     """
     outcome: dict[str, Any] = {}
+    stats: list[dict[str, Any]] = []
     errors: list[Exception] = []
 
     def _runner() -> None:
         try:
-            outcome.update(
-                asyncio.run(
-                    _classify_and_extract_async(
-                        settings,
-                        tenant_id=tenant_id,
-                        document_id=document_id,
-                        run_id=run_id,
-                        document_version_id=document_version_id,
-                        storage=storage,
-                        extractor=extractor,
-                    )
+            result, flow_stats = asyncio.run(
+                _classify_and_extract_async(
+                    settings,
+                    tenant_id=tenant_id,
+                    document_id=document_id,
+                    run_id=run_id,
+                    document_version_id=document_version_id,
+                    storage=storage,
+                    extractor=extractor,
                 )
             )
+            outcome.update(result)
+            stats.extend(flow_stats)
         except Exception as exc:
+            carried = getattr(exc, "provider_call_stats", None)
+            if isinstance(carried, list):
+                stats.extend(carried)
             errors.append(exc)
 
     thread = threading.Thread(target=_runner, name="ledgerops-classify-extract")
     thread.start()
     thread.join()
     if errors:
-        raise errors[0]
-    return outcome
+        error = errors[0]
+        with suppress(Exception):
+            error.provider_call_stats = list(stats)  # type: ignore[attr-defined]
+        raise error
+    return outcome, stats
 
 
-@app.task(name="ledgerops.documents.classify_and_extract", bind=False)
-def classify_and_extract(*, document_id: str, run_id: str) -> dict[str, Any]:
+@app.task(name="ledgerops.documents.classify_and_extract", bind=True)
+def classify_and_extract(
+    self: Any, *, document_id: str, run_id: str, tenant_id: str | None = None
+) -> dict[str, Any]:
     """Classify one document and persist its extraction, if confident."""
+    _ = tenant_id  # tenant derivation for DLQ/headers; authoritative id is on the run row
     settings = get_settings()
     engine = _owner_engine()
+    retries = int(getattr(getattr(self, "request", None), "retries", 0) or 0)
+    max_retries = int(getattr(self, "max_retries", 3) or 0)
+    extractor: DocumentExtractor | Any = None
+    claimed_tenant: uuid.UUID | None = None
     try:
-        started = _mark_run_running(engine, document_id=document_id, run_id=run_id)
+        started = _mark_run_running(engine, document_id=document_id, run_id=run_id, retries=retries)
         if isinstance(started, dict):
             return started
-        tenant_id, document_version_id = started
-        result = _run_async_flow(
-            settings,
-            tenant_id=tenant_id,
-            document_id=uuid.UUID(document_id),
-            run_id=uuid.UUID(run_id),
-            document_version_id=document_version_id,
-            storage=create_storage(settings),
-            extractor=factory.extractor_from_settings(settings),
-        )
+        claimed_tenant, document_version_id = started
+        try:
+            extractor = factory.extractor_from_settings(settings)
+        except ProviderConfigError as exc:
+            logger.warning(
+                "document.classify_extract.provider_config_failed",
+                document_id=document_id,
+                run_id=run_id,
+                error_type=type(exc).__name__,
+                error_message=str(exc)[:_MAX_ERROR_CHARS],
+            )
+            _mark_run_and_document_failed(
+                engine,
+                tenant_id=claimed_tenant,
+                document_id=document_id,
+                run_id=run_id,
+                error_type=type(exc).__name__,
+                error_message=str(exc)[:_MAX_ERROR_CHARS],
+            )
+            return {
+                "failed": True,
+                "error_type": type(exc).__name__,
+                "error_message": str(exc)[:_MAX_ERROR_CHARS],
+            }
+        try:
+            result, stats = _run_async_flow(
+                settings,
+                tenant_id=claimed_tenant,
+                document_id=uuid.UUID(document_id),
+                run_id=uuid.UUID(run_id),
+                document_version_id=document_version_id,
+                storage=create_storage(settings),
+                extractor=extractor,
+            )
+        except Exception as exc:
+            carried = getattr(exc, "provider_call_stats", None)
+            if claimed_tenant is not None and isinstance(carried, list) and carried:
+                _record_provider_calls(
+                    engine, tenant_id=claimed_tenant, run_id=run_id, stats=list(carried)
+                )
+            if retries >= max_retries and claimed_tenant is not None:
+                try:
+                    _mark_run_and_document_failed(
+                        engine,
+                        tenant_id=claimed_tenant,
+                        document_id=document_id,
+                        run_id=run_id,
+                        error_type=type(exc).__name__,
+                        error_message=str(exc)[:_MAX_ERROR_CHARS],
+                    )
+                except Exception:  # never mask the original failure
+                    logger.warning(
+                        "document.classify_extract.terminal_marking_failed",
+                        document_id=document_id,
+                        run_id=run_id,
+                        exc_info=True,
+                    )
+                logger.warning(
+                    "document.classify_extract.retries_exhausted",
+                    document_id=document_id,
+                    run_id=run_id,
+                    retries=retries,
+                    error_type=type(exc).__name__,
+                    error_message=str(exc)[:_MAX_ERROR_CHARS],
+                )
+            raise
+        if claimed_tenant is not None and stats:
+            _record_provider_calls(engine, tenant_id=claimed_tenant, run_id=run_id, stats=stats)
         if result.get("failed"):
             _finish_run(
                 engine,
@@ -569,4 +1056,15 @@ def classify_and_extract(*, document_id: str, run_id: str) -> dict[str, Any]:
             _finish_run(engine, run_id=run_id, status="SUCCEEDED")
         return result
     finally:
+        close = getattr(extractor, "close", None) if extractor is not None else None
+        if callable(close):
+            try:
+                close()
+            except Exception:  # close must never mask the outcome
+                logger.warning(
+                    "document.classify_extract.extractor_close_failed",
+                    document_id=document_id,
+                    run_id=run_id,
+                    exc_info=True,
+                )
         engine.dispose()

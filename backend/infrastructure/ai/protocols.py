@@ -16,6 +16,10 @@ Failure taxonomy drives Celery behaviour in
   eventually dead-letters. :class:`ProviderRateLimited` (HTTP 429) and
   :class:`ProviderUnavailable` (HTTP 5xx / transport failure) are the
   retryable specialisations; both carry the HTTP ``status`` when known.
+* :class:`ProviderConfigError` — permanent provider/configuration failure
+  (3xx/4xx except 429/408, ``content_filter``, missing OCR binaries).
+  Retrying reproduces the same failure, so the worker marks the run/document
+  FAILED terminally and does not dead-letter.
 """
 
 from dataclasses import dataclass
@@ -35,6 +39,7 @@ __all__ = [
     "OCRPage",
     "OCRProvider",
     "OCRResult",
+    "ProviderConfigError",
     "ProviderError",
     "ProviderOutputError",
     "ProviderRateLimited",
@@ -53,6 +58,15 @@ class ProviderError(Exception):
     def __init__(self, message: str, *, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+        # Provider-call stats, populated by adapters before raising so the
+        # worker can ledger the call even when it fails. ``None`` = unknown.
+        self.cost_usd: Decimal | None = None
+        self.latency_ms: int | None = None
+        self.total_latency_ms: int | None = None
+        self.attempts: int | None = None
+        self.served_model: str | None = None
+        self.tokens_in: int | None = None
+        self.tokens_out: int | None = None
 
 
 class ProviderRateLimited(ProviderError):
@@ -67,12 +81,75 @@ class ProviderOutputError(ProviderError):
     """Deterministic malformed provider output; must not be retried."""
 
 
+class ProviderConfigError(ProviderError):
+    """Permanent provider/configuration failure; must not be retried."""
+
+
+def _coerce_decimal(value: object) -> Decimal | None:
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return Decimal(str(value))
+    except Exception:  # validation helper: any failure is invalid
+        return None
+
+
+def _validate_confidence(value: object, *, required: bool) -> None:
+    if value is None:
+        if required:
+            raise ValueError("confidence is required")
+        return
+    confidence = _coerce_decimal(value)
+    if confidence is None or not confidence.is_finite():
+        raise ValueError("confidence must be a finite decimal in [0, 1]")
+    if confidence < Decimal("0") or confidence > Decimal("1"):
+        raise ValueError("confidence must be in [0, 1]")
+
+
+def _validate_cost(value: object) -> None:
+    if value is None:
+        return
+    cost = _coerce_decimal(value)
+    if cost is None or not cost.is_finite() or cost < Decimal("0"):
+        raise ValueError("cost_usd must be a finite decimal >= 0")
+
+
+def _validate_latency(value: object) -> None:
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("latency_ms must be an integer >= 0")
+
+
+def _validate_attempts_tokens(value: object, *, name: str) -> None:
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be an integer >= 0")
+
+
 @dataclass(frozen=True)
 class ClassificationResult:
     """Document-type classification with an overall confidence in [0, 1]."""
 
     document_type: DocumentType
     confidence: Decimal
+    cost_usd: Decimal | None = None
+    latency_ms: int | None = None
+    served_model: str | None = None
+    attempts: int | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+
+    def __post_init__(self) -> None:
+        _validate_confidence(self.confidence, required=True)
+        _validate_cost(self.cost_usd)
+        _validate_latency(self.latency_ms)
+        _validate_attempts_tokens(self.attempts, name="attempts")
+        _validate_attempts_tokens(self.tokens_in, name="tokens_in")
+        _validate_attempts_tokens(self.tokens_out, name="tokens_out")
 
 
 @dataclass(frozen=True)
@@ -106,6 +183,18 @@ class ExtractionOutput:
     confidence: Decimal
     cost_usd: Decimal | None = None
     latency_ms: int | None = None
+    served_model: str | None = None
+    attempts: int | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+
+    def __post_init__(self) -> None:
+        _validate_confidence(self.confidence, required=False)
+        _validate_cost(self.cost_usd)
+        _validate_latency(self.latency_ms)
+        _validate_attempts_tokens(self.attempts, name="attempts")
+        _validate_attempts_tokens(self.tokens_in, name="tokens_in")
+        _validate_attempts_tokens(self.tokens_out, name="tokens_out")
 
 
 @runtime_checkable

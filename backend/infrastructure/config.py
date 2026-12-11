@@ -1,9 +1,9 @@
 """Typed application settings loaded from environment and .env."""
 
 from functools import lru_cache
-from typing import Self
+from typing import Literal, Self
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,10 +38,11 @@ class Settings(BaseSettings):
     max_document_bytes: int = 25 * 1024 * 1024
     gmail_api_base_url: str = "http://localhost:3001"
     extraction_fixture_path: str | None = None  # stub extractor fixtures (T-2.3)
-    ai_provider: str = "stub"  # stub (default) | openrouter (Gate V)
+    ai_provider: Literal["stub", "openrouter"] = "stub"  # stub is the acceptance baseline
     openrouter_api_key: SecretStr | None = None
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    model_name: str = "openrouter/free"  # env MODEL_NAME (Gate V)
+    model_name: str = ""  # env MODEL_NAME; required when ai_provider=openrouter
+    ai_timeout_seconds: int = 60
     imap_host: str | None = None
     imap_port: int = 993
     imap_username: str | None = None
@@ -65,6 +66,33 @@ class Settings(BaseSettings):
     jwt_audience: str = "ledgerops-api"
     access_token_ttl_seconds: int = 900
     refresh_token_ttl_seconds: int = 604800
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _normalise_environment(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("openrouter_base_url")
+    @classmethod
+    def _validate_openrouter_base_url(cls, value: str) -> str:
+        """Provider egress guard: https only, no userinfo/query/fragment,
+        host allowlisted to openrouter.ai (Gate V review F1/F5)."""
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(value.strip())
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != "openrouter.ai"
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError(
+                "OPENROUTER_BASE_URL must be an https://openrouter.ai URL "
+                "without credentials, query, or fragment"
+            )
+        return value.strip().rstrip("/")
 
     @model_validator(mode="after")
     def _require_secure_production_config(self) -> Self:
@@ -90,6 +118,17 @@ class Settings(BaseSettings):
             )
         if self.jwt_secret.get_secret_value() == _INSECURE_JWT_SECRET:
             problems.append("JWT_SECRET must be changed from the development default in production")
+        if self.ai_provider == "openrouter":
+            if self.openrouter_api_key is None or not self.openrouter_api_key.get_secret_value():
+                problems.append(
+                    "OPENROUTER_API_KEY is required in production when AI_PROVIDER=openrouter"
+                )
+            if not self.model_name.strip():
+                problems.append("MODEL_NAME must name an explicit provider model in production")
+            if self.model_name.strip() in {"openrouter/free", "free"}:
+                problems.append(
+                    "MODEL_NAME must be a pinned model (not the moving openrouter/free alias) in production"
+                )
         if problems:
             raise ValueError("Insecure production configuration: " + "; ".join(problems))
         return self

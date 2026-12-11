@@ -4,7 +4,9 @@ All aggregate expectations below are hand-computed from the metric
 definitions in ``evals/README.md`` — never derived from the code under test.
 """
 
+import base64
 import copy
+import hashlib
 import json
 from datetime import date
 from decimal import Decimal
@@ -15,6 +17,7 @@ import pytest
 from contracts.extraction.models import (
     DocumentType,
     EvidencedInvoiceExtraction,
+    ExtractionMetadata,
     FieldEvidence,
     InvoiceLine,
     Money,
@@ -22,6 +25,12 @@ from contracts.extraction.models import (
 from evals.dataset import DatasetError, GoldCase, load_dataset
 from evals.metrics import CaseResult, aggregate, compare_field, is_valid_gstin, score_case
 from evals.run import main, run_dataset
+
+from backend.infrastructure.ai.protocols import (
+    ClassificationResult,
+    ExtractionOutput,
+    ProviderOutputError,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -134,6 +143,23 @@ def test_loader_rejects_malformed_sha256(tmp_path: Path) -> None:
     payload = _base_payload()
     payload["cases"][0]["sha256"] = "XYZ"
     with pytest.raises(DatasetError, match="sha256 must be 64 lowercase hex"):
+        load_dataset(_write_dataset(tmp_path, payload))
+
+
+def test_loader_accepts_content_base64_matching_sha(tmp_path: Path) -> None:
+    payload = _base_payload()
+    raw = b"hello-gold-bytes"
+    payload["cases"][0]["sha256"] = hashlib.sha256(raw).hexdigest()
+    payload["cases"][0]["content_base64"] = base64.b64encode(raw).decode("ascii")
+    cases = load_dataset(_write_dataset(tmp_path, payload))
+    assert cases[0].content == raw
+    assert cases[0].content_base64 == base64.b64encode(raw).decode("ascii")
+
+
+def test_loader_rejects_content_base64_sha_mismatch(tmp_path: Path) -> None:
+    payload = _base_payload()
+    payload["cases"][0]["content_base64"] = base64.b64encode(b"other bytes").decode("ascii")
+    with pytest.raises(DatasetError, match="content_base64 sha256 does not match"):
         load_dataset(_write_dataset(tmp_path, payload))
 
 
@@ -385,8 +411,13 @@ def test_gold_v1_is_the_committed_four_case_dataset() -> None:
         "gold-003-low-confidence-purchase-invoice",
         "gold-004-unknown-content",
     ]
-    assert cases[0].sha256 == "68130f84b6454b119b153d1a0e040a87c5d946e81e6929931709c28101e7de01"
+    assert cases[0].sha256 == "5d4c0d89a79f2630041626d3fa1bbf20803e18906830f67fd69a0378ff062260"
     assert cases[-1].expected_document_type is DocumentType.UNKNOWN
+    # Every committed case now carries bytes whose sha256 matches its key.
+    for case in cases:
+        content = case.content
+        assert content is not None
+        assert hashlib.sha256(content).hexdigest() == case.sha256
 
 
 def test_run_dataset_gold_v1() -> None:
@@ -447,3 +478,132 @@ def test_cli_main_missing_dataset_returns_2(
 ) -> None:
     assert main(["--dataset", "no-such-dataset"]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+def test_cli_main_openrouter_without_key_returns_2(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert main(["--dataset", "gold-v1", "--provider", "openrouter"]) == 2
+    assert "OPENROUTER_API_KEY is required" in capsys.readouterr().err
+
+
+class _FakeExtractor:
+    """Hand-written protocol fake: canned costs/latencies + one failure.
+
+    Content ``b"good"`` classifies (cost 0.001, 100ms) and extracts (cost
+    0.002, 50ms). Content ``b"bad"`` classifies fine (no cost reported)
+    then raises ``ProviderOutputError`` carrying cost 0.004 / 300ms.
+    Content ``b"silent"`` classifies and extracts with no cost/latency.
+    """
+
+    def classify(self, *, filename: str, mime_type: str, content: bytes) -> ClassificationResult:
+        _ = (filename, mime_type)
+        if content == b"good":
+            return ClassificationResult(
+                DocumentType.PURCHASE_INVOICE,
+                Decimal("0.95"),
+                cost_usd=Decimal("0.001"),
+                latency_ms=100,
+                served_model="fake-model",
+            )
+        return ClassificationResult(
+            DocumentType.PURCHASE_INVOICE, Decimal("0.95"), served_model="fake-model"
+        )
+
+    def extract(
+        self, *, document_type: DocumentType, filename: str, content: bytes
+    ) -> ExtractionOutput:
+        _ = (document_type, filename)
+        if content == b"bad":
+            exc = ProviderOutputError("synthetic malformed output")
+            exc.cost_usd = Decimal("0.004")
+            exc.latency_ms = 300
+            exc.attempts = 1
+            raise exc
+        if content == b"good":
+            cost, latency = Decimal("0.002"), 50
+        else:
+            cost, latency = None, None
+        return ExtractionOutput(
+            extraction=EvidencedInvoiceExtraction(
+                supplier_name=_evidence("Acme"),
+            ),
+            metadata=ExtractionMetadata(provider="fake", model_name="fake-model"),
+            confidence=Decimal("0.9"),
+            cost_usd=cost,
+            latency_ms=latency,
+            served_model="fake-model",
+        )
+
+
+def test_fake_extractor_cost_latency_failure_aggregation() -> None:
+    """Hand-computed over good/bad/silent through score_case+aggregate:
+
+    - costs present: good 0.001+0.002=0.003, bad 0.004 -> total 0.007;
+      silent missing -> cost_missing_rate 1/3.
+    - latencies present: [150 good sum, 300 bad] -> p50 nearest-rank
+      ceil(0.5*2)=1 -> 150; p95 ceil(0.95*2)=2 -> 300.
+    - failure kinds: {"ProviderOutputError": 1} (bad extract only).
+    """
+    extractor = _FakeExtractor()
+    contents = {"good": b"good", "bad": b"bad", "silent": b"silent"}
+    results: list[CaseResult] = []
+    for case_id, content in contents.items():
+        case = _case(
+            case_id,
+            DocumentType.PURCHASE_INVOICE,
+            EvidencedInvoiceExtraction(supplier_name=_evidence("Acme")),
+        )
+        classification = extractor.classify(
+            filename=case.filename, mime_type=case.mime_type, content=content
+        )
+        cost = classification.cost_usd
+        latency = classification.latency_ms
+        failure_kind: str | None = None
+        error: str | None = None
+        predicted: EvidencedInvoiceExtraction | None = None
+        try:
+            output = extractor.extract(
+                document_type=classification.document_type,
+                filename=case.filename,
+                content=content,
+            )
+            predicted = output.extraction
+            if output.cost_usd is not None:
+                cost = output.cost_usd if cost is None else cost + output.cost_usd
+            if output.latency_ms is not None:
+                latency = output.latency_ms if latency is None else latency + output.latency_ms
+        except ProviderOutputError as exc:
+            error = str(exc)
+            failure_kind = type(exc).__name__
+            if exc.cost_usd is not None:
+                cost = exc.cost_usd if cost is None else cost + exc.cost_usd
+            if exc.latency_ms is not None:
+                latency = exc.latency_ms if latency is None else latency + exc.latency_ms
+        results.append(
+            score_case(
+                case,
+                predicted,
+                classification.document_type,
+                prediction_error=error,
+                cost_usd=cost,
+                latency_ms=latency,
+                failure_kind=failure_kind,
+            )
+        )
+
+    by_id = {result.case_id: result for result in results}
+    assert by_id["good"].cost_usd == Decimal("0.003")
+    assert by_id["good"].latency_ms == 150
+    assert by_id["bad"].failure_kind == "ProviderOutputError"
+    assert by_id["bad"].cost_usd == Decimal("0.004")
+    assert by_id["silent"].cost_usd is None
+
+    report = aggregate(results)
+    assert report["cost_total_usd"] == "0.007"
+    assert report["cost_missing_rate"] == pytest.approx(1 / 3)
+    assert report["latency_p50"] == 150
+    assert report["latency_p95"] == 300
+    assert report["failure_rate_by_kind"] == {"ProviderOutputError": 1}

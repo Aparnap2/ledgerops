@@ -232,6 +232,8 @@ class Extraction(UUIDPrimaryKeyMixin, Base):
     confidence_data: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default="{}"
     )
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(18, 9))
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
     processing_status: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -315,6 +317,49 @@ class DocumentCorrection(UUIDPrimaryKeyMixin, Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ProviderCall(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "provider_calls"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id"],
+            ["processing_runs.tenant_id", "processing_runs.id"],
+            name="fv_provider_calls_tenant_run",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "operation IN ('CLASSIFY', 'EXTRACT')",
+            name="ck_provider_calls_operation",
+        ),
+        CheckConstraint(
+            "status IN ('SUCCEEDED', 'FAILED')",
+            name="ck_provider_calls_status",
+        ),
+        Index("idx_provider_calls_tenant_run", "tenant_id", "run_id"),
+        Index("idx_provider_calls_tenant_created", "tenant_id", "created_at"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    operation: Mapped[str] = mapped_column(Text, nullable=False)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    requested_model: Mapped[str | None] = mapped_column(Text)
+    served_model: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    schema_version: Mapped[str | None] = mapped_column(Text)
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    tokens_out: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(18, 9))
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    error_type: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

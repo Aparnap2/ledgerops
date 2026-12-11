@@ -8,18 +8,22 @@ Dataset file format (see ``evals/README.md``)::
          "expected_document_type": "PURCHASE_INVOICE",
          "expected": {<EvidencedInvoiceExtraction JSON>}}]}
 
-Raw document bytes are deliberately *not* stored in a dataset: a case is
-keyed by the SHA-256 of its content (``sha256``, also exposed as
-``content_sha256``), which is how the stub fixtures file is keyed. The
-runner looks the predicted extraction up by that digest (see
-``evals/run.py``).
+A case is keyed by the SHA-256 of its content (``sha256``, also exposed as
+``content_sha256``), which is how the stub fixtures file is keyed. A case
+may optionally carry ``content_base64`` (the raw document bytes, base64) so
+a real provider can be scored; when present the loader decodes it and
+requires its SHA-256 to match ``sha256``. The stub runner looks the
+predicted extraction up by that digest (see ``evals/run.py``).
 
-The loader is strict: unknown or missing keys at the top level or in any
-case are rejected, case ids and content digests must be unique, and each
-``expected`` payload must validate as ``EvidencedInvoiceExtraction``
+The loader is strict: unknown or missing required keys at the top level or
+in any case are rejected, case ids and content digests must be unique, and
+each ``expected`` payload must validate as ``EvidencedInvoiceExtraction``
 (whose models already forbid extra keys).
 """
 
+import base64
+import binascii
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -52,9 +56,13 @@ CASE_KEYS: frozenset[str] = frozenset(
         "mime_type",
         "expected_document_type",
         "expected",
+        "content_base64",
     }
 )
-"""Keys allowed (and required) for every case in a dataset file."""
+"""Keys allowed for every case in a dataset file (``content_base64`` optional)."""
+
+_REQUIRED_CASE_KEYS: frozenset[str] = CASE_KEYS - {"content_base64"}
+"""Keys required for every case in a dataset file."""
 
 
 class DatasetError(ValueError):
@@ -71,11 +79,24 @@ class GoldCase:
     mime_type: str
     expected_document_type: DocumentType
     expected: EvidencedInvoiceExtraction
+    content_base64: str | None = None
 
     @property
     def content_sha256(self) -> str:
         """Content digest used to key stub fixtures (alias of ``sha256``)."""
         return self.sha256
+
+    @property
+    def content(self) -> bytes | None:
+        """Decoded raw document bytes when ``content_base64`` is present."""
+        if self.content_base64 is None:
+            return None
+        return base64.b64decode(self.content_base64)
+
+    @property
+    def content_bytes(self) -> bytes | None:
+        """Alias of :attr:`content`."""
+        return self.content
 
 
 @dataclass(frozen=True)
@@ -98,11 +119,12 @@ def _reject_unknown_or_missing(
     *,
     allowed: frozenset[str],
     context: str,
+    required: frozenset[str] | None = None,
 ) -> None:
     unknown = sorted(set(obj) - allowed)
     if unknown:
         raise DatasetError(f"{context} has unknown keys: {', '.join(unknown)}")
-    missing = sorted(allowed - set(obj))
+    missing = sorted((required if required is not None else allowed) - set(obj))
     if missing:
         raise DatasetError(f"{context} is missing required keys: {', '.join(missing)}")
 
@@ -116,7 +138,9 @@ def _require_non_empty_str(value: object, *, context: str) -> str:
 def _parse_case(raw: object, *, index: int) -> GoldCase:
     context = f"cases[{index}]"
     obj = _require_object(raw, context=context)
-    _reject_unknown_or_missing(obj, allowed=CASE_KEYS, context=context)
+    _reject_unknown_or_missing(
+        obj, allowed=CASE_KEYS, context=context, required=_REQUIRED_CASE_KEYS
+    )
 
     case_id = _require_non_empty_str(obj["id"], context=f"{context}.id")
     sha256 = _require_non_empty_str(obj["sha256"], context=f"{context}.sha256")
@@ -141,6 +165,17 @@ def _parse_case(raw: object, *, index: int) -> GoldCase:
     except ValidationError as exc:
         raise DatasetError(f"case {case_id!r}: invalid expected extraction: {exc}") from exc
 
+    content_base64: str | None = obj.get("content_base64")
+    if content_base64 is not None:
+        if not isinstance(content_base64, str):
+            raise DatasetError(f"case {case_id!r}: content_base64 must be a string")
+        try:
+            decoded = base64.b64decode(content_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise DatasetError(f"case {case_id!r}: content_base64 is not valid base64") from exc
+        if hashlib.sha256(decoded).hexdigest() != sha256:
+            raise DatasetError(f"case {case_id!r}: content_base64 sha256 does not match sha256")
+
     return GoldCase(
         id=case_id,
         sha256=sha256,
@@ -148,6 +183,7 @@ def _parse_case(raw: object, *, index: int) -> GoldCase:
         mime_type=mime_type,
         expected_document_type=expected_type,
         expected=expected,
+        content_base64=content_base64,
     )
 
 

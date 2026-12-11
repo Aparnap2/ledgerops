@@ -537,6 +537,7 @@
         "items": {
           "$ref": "#/$defs/InvoiceLine"
         },
+        "maxItems": 500,
         "title": "Lines",
         "type": "array"
       },
@@ -801,6 +802,7 @@
         "items": {
           "$ref": "#/$defs/InvoiceLine"
         },
+        "maxItems": 500,
         "title": "Lines",
         "type": "array"
       },

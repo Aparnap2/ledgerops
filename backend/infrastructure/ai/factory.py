@@ -21,14 +21,23 @@ misconfiguration is reported identically whether or not the adapter module
 has landed yet.
 """
 
+import shutil
+
 import httpx
 
 from backend.infrastructure.ai import stub
 from backend.infrastructure.ai.ocr.tesseract import TesseractOCRProvider
-from backend.infrastructure.ai.protocols import DocumentExtractor
+from backend.infrastructure.ai.protocols import DocumentExtractor, ProviderConfigError
 from backend.infrastructure.config import Settings
 
 __all__ = ["extractor_from_settings"]
+
+
+def _tesseract_ocr_provider() -> TesseractOCRProvider:
+    """Build the default OCR provider, failing fast on missing binaries."""
+    if shutil.which("tesseract") is None or shutil.which("pdftoppm") is None:
+        raise ProviderConfigError("tesseract and pdftoppm binaries are required for OpenRouter OCR")
+    return TesseractOCRProvider()
 
 
 def extractor_from_settings(
@@ -69,7 +78,10 @@ def extractor_from_settings(
             api_key=api_key,
             model=settings.model_name,
             base_url=settings.openrouter_base_url,
-            ocr_provider=TesseractOCRProvider(),
+            ocr_provider=_tesseract_ocr_provider(),
             http_client=http_client,
+            # Celery owns retries; the adapter makes exactly one attempt.
+            max_retries=0,
+            timeout=float(settings.ai_timeout_seconds),
         )
     raise RuntimeError(f"unknown AI_PROVIDER: {provider!r}")

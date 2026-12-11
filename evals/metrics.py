@@ -29,6 +29,7 @@ Definitions (mirrored in ``evals/README.md``):
   match is a positionally equal ``InvoiceLine`` (Pydantic equality).
 """
 
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -133,6 +134,9 @@ class CaseResult:
     predicted_line_total: int
     exact_line_matches: int
     prediction_error: str | None = None
+    cost_usd: Decimal | None = None
+    latency_ms: int | None = None
+    failure_kind: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready rendering of this result."""
@@ -154,6 +158,9 @@ class CaseResult:
                 "exact_matches": self.exact_line_matches,
             },
             "prediction_error": self.prediction_error,
+            "cost_usd": str(self.cost_usd) if self.cost_usd is not None else None,
+            "latency_ms": self.latency_ms,
+            "failure_kind": self.failure_kind,
         }
 
 
@@ -163,6 +170,9 @@ def score_case(
     predicted_type: DocumentType,
     *,
     prediction_error: str | None = None,
+    cost_usd: Decimal | None = None,
+    latency_ms: int | None = None,
+    failure_kind: str | None = None,
 ) -> CaseResult:
     """Score one gold case against a predicted extraction and type.
 
@@ -217,6 +227,9 @@ def score_case(
         predicted_line_total=len(predicted_lines),
         exact_line_matches=exact_line_matches,
         prediction_error=prediction_error,
+        cost_usd=cost_usd,
+        latency_ms=latency_ms,
+        failure_kind=failure_kind,
     )
 
 
@@ -260,6 +273,30 @@ def aggregate(results: Iterable[CaseResult]) -> dict[str, Any]:
     ]
     gstin_valid = sum(1 for gstin in predicted_gstins if is_valid_gstin(gstin))
 
+    costs = [result.cost_usd for result in scored if result.cost_usd is not None]
+    cost_total_usd = str(sum(costs, Decimal("0"))) if costs else None
+    cost_missing_rate = (
+        (classification_total - len(costs)) / classification_total if classification_total else None
+    )
+
+    latencies: list[int] = []
+    for result in scored:
+        if result.latency_ms is not None:
+            latencies.append(result.latency_ms)
+    latencies.sort()
+
+    def _nearest_rank(percentile: float) -> int | None:
+        if not latencies:
+            return None
+        rank = math.ceil(percentile / 100 * len(latencies))
+        return latencies[max(rank, 1) - 1]
+
+    failure_counts: dict[str, int] = {}
+    for result in scored:
+        if result.failure_kind is not None:
+            failure_counts[result.failure_kind] = failure_counts.get(result.failure_kind, 0) + 1
+    failure_rate_by_kind = {kind: failure_counts[kind] for kind in sorted(failure_counts)}
+
     return {
         "cases": classification_total,
         "per_field": per_field,
@@ -279,4 +316,9 @@ def aggregate(results: Iterable[CaseResult]) -> dict[str, Any]:
             "predicted_total": sum(result.predicted_line_total for result in scored),
             "exact_matches": sum(result.exact_line_matches for result in scored),
         },
+        "cost_total_usd": cost_total_usd,
+        "cost_missing_rate": cost_missing_rate,
+        "latency_p50": _nearest_rank(50),
+        "latency_p95": _nearest_rank(95),
+        "failure_rate_by_kind": failure_rate_by_kind,
     }

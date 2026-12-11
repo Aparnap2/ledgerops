@@ -59,10 +59,10 @@ def _fixture_confidence(fixture: dict[str, Any]) -> Decimal:
         return Decimal("0")
     try:
         return Decimal(str(raw))
-    except InvalidOperation as exc:
+    except InvalidOperation:
         raise ProviderOutputError(
             f"stub fixture confidence {raw!r} is not a decimal number"
-        ) from exc
+        ) from None
 
 
 class StubExtractor:
@@ -87,10 +87,10 @@ class StubExtractor:
             return ClassificationResult(DocumentType.UNKNOWN, Decimal("0"))
         try:
             document_type = DocumentType(str(raw_type))
-        except ValueError as exc:
+        except ValueError:
             raise ProviderOutputError(
                 f"stub fixture has unknown document_type {raw_type!r}"
-            ) from exc
+            ) from None
         return ClassificationResult(document_type, _fixture_confidence(fixture))
 
     def extract(
@@ -110,7 +110,7 @@ class StubExtractor:
         except ValidationError as exc:
             raise ProviderOutputError(
                 f"stub extraction_json failed schema validation: {exc}"
-            ) from exc
+            ) from None
         if fixture.get("confidence") is not None:
             confidence = _fixture_confidence(fixture)
         else:

@@ -4,7 +4,8 @@
   "cases": [
     {
       "id": "gold-001-confident-purchase-invoice",
-      "sha256": "68130f84b6454b119b153d1a0e040a87c5d946e81e6929931709c28101e7de01",
+      "sha256": "5d4c0d89a79f2630041626d3fa1bbf20803e18906830f67fd69a0378ff062260",
+      "content_base64": "JVBERi0xLjcKZ29sZC0wMDEK",
       "filename": "bill.pdf",
       "mime_type": "application/pdf",
       "expected_document_type": "PURCHASE_INVOICE",
@@ -117,7 +118,8 @@
     },
     {
       "id": "gold-002-confident-purchase-invoice",
-      "sha256": "40928183c08ef092e5925bb3377e2b50f7815fffb88bf67ac2bd2ad7c5c9159c",
+      "sha256": "aa78f7f566ef5c5d77225ddd1a7b1e5bcfc5aff098cc10f6a5e687814381f004",
+      "content_base64": "JVBERi0xLjcKZ29sZC0wMDIK",
       "filename": "beta-invoice.pdf",
       "mime_type": "application/pdf",
       "expected_document_type": "PURCHASE_INVOICE",
@@ -252,7 +254,8 @@
     },
     {
       "id": "gold-003-low-confidence-purchase-invoice",
-      "sha256": "94ba1577da0607799093ccc2f682e52b946ef889ae282825eae7a10a6b32f210",
+      "sha256": "994f9511ccd249d79f540e4f1cdf3822194664c5373d010cff85f341d7df8ff4",
+      "content_base64": "JVBERi0xLjcKZ29sZC0wMDMtbG93Y29uZgo=",
       "filename": "gamma-invoice.pdf",
       "mime_type": "application/pdf",
       "expected_document_type": "PURCHASE_INVOICE",
@@ -347,7 +350,8 @@
     },
     {
       "id": "gold-004-unknown-content",
-      "sha256": "3e912d3d52723f653931133d3ba18472f7b4c4b03732f8b0f41ef521a6e850c7",
+      "sha256": "c9159debc44b3a649b82299e8662a152566f020296eec1637bba8c8f30e0162d",
+      "content_base64": "JVBERi0xLjcKZ29sZC0wMDQtdW5rbm93bgo=",
       "filename": "unknown.pdf",
       "mime_type": "application/pdf",
       "expected_document_type": "UNKNOWN",

@@ -116,7 +116,7 @@ class InvoiceExtraction(BaseModel):
     sgst: Money | None = None
     igst: Money | None = None
     grand_total: Money | None = None
-    lines: list[InvoiceLine] = Field(default_factory=list)
+    lines: list[InvoiceLine] = Field(default_factory=list, max_length=500)
 
 
 class ValidationIssue(BaseModel):
@@ -202,7 +202,7 @@ class EvidencedInvoiceExtraction(BaseModel):
     sgst: FieldEvidence[Money] = Field(default_factory=_empty_money_evidence)
     igst: FieldEvidence[Money] = Field(default_factory=_empty_money_evidence)
     grand_total: FieldEvidence[Money] = Field(default_factory=_empty_money_evidence)
-    lines: list[InvoiceLine] = Field(default_factory=list)
+    lines: list[InvoiceLine] = Field(default_factory=list, max_length=500)
 
 
 class ExtractionMetadata(BaseModel):
