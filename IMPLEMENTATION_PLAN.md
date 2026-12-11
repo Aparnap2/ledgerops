@@ -1,6 +1,6 @@
 # IMPLEMENTATION_PLAN.md — LedgerOps
 
-_Last updated: 2026-12-10 by planning agent (draft, awaiting approval)_
+_Last updated: 2026-12-11 by implementation agent (M4 in progress)_
 
 ## Goal
 
@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 31
 - Remaining: 18
-- Current milestone: M3 — Validation and exceptions (IC-2 review)
+- Current milestone: M4 — Human operations
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
@@ -71,7 +71,7 @@ provider, no mandatory paid infrastructure.
 - [x] T-2.6 Evaluation harness (gold set) — `db281bb`
 - [ ] T-2.5 Real AI adapter — DEFERRED to Gate V (founder decision)
 - [x] M2 founder checkpoint sign-off — **APPROVED by founder 2026-12-11 at `0dd9c6c`**
-- [ ] IC-2 (before Gate C): deterministic rules, duplicate candidates, exception idempotency — M3 scope, not M2 completion
+- [x] IC-2 (M3 acceptance) — **APPROVED by founder 2026-12-11 at `6074c65`** (deterministic rules, duplicate candidates, exception idempotency verified; PR #1 remains draft/unmerged)
 - [ ] M3 (T-3.1…T-3.6) → **Gate C**
 - [ ] M4 (T-4.1…T-4.8) → **Gate V**, then **Gate E**
 - [ ] M5 (T-5.1…T-5.4) → **Gate D1**
