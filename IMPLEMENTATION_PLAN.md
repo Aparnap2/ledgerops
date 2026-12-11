@@ -507,7 +507,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** same input+version → byte-identical results; tolerance boundary tests; engine imports no LLM code.
 - **Phase:** UNIT · **Deps:** T-2.1
 
-### T-3.2 — Rules VAL-001…VAL-010 — 🔄 IN PROGRESS (delegated)
+### T-3.2 — Rules VAL-001…VAL-010 — ✅ DONE
 - **Scope:** required fields, date validity, period plausibility, GSTIN format/checksum, supplier match, line totals, tax reconciliation, grand total, duplicate hook, supporting-doc hook.
 - **Accept:** spec §12.2 validation cases pass; mismatch → exception with evidence (expected/extracted/difference) and never a fraud claim.
 - **Phase:** UNIT · **Deps:** T-3.1
