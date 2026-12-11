@@ -13,7 +13,13 @@ from apps.api.auth.cookies import (
     set_access_cookie,
     set_auth_cookies,
 )
-from apps.api.auth.dependencies import CurrentPrincipal, CurrentTenant, DbSession, SettingsDep
+from apps.api.auth.dependencies import (
+    CurrentPrincipal,
+    CurrentTenant,
+    DbSession,
+    SettingsDep,
+    assert_session_active,
+)
 from backend.application.policies import (
     TenantRole,
     allowed_permissions,
@@ -121,6 +127,7 @@ async def logout(
 
 @router.get("/me", response_model=UserOut)
 async def me(session: DbSession, principal: CurrentPrincipal) -> UserOut:
+    await assert_session_active(session, principal)
     return await _load_user(session, principal.user_id)
 
 
@@ -162,6 +169,7 @@ async def _memberships(session: DbSession, user_id: uuid.UUID) -> list[TenantSum
 @router.get("/tenants", response_model=list[TenantSummary])
 async def list_tenants(session: DbSession, principal: CurrentPrincipal) -> list[TenantSummary]:
     """Firms the caller may enter. Read from memberships, never from the token."""
+    await assert_session_active(session, principal)
     return await _memberships(session, principal.user_id)
 
 
@@ -174,6 +182,7 @@ async def select_tenant(
     settings: SettingsDep,
 ) -> TenantSelection:
     """Switch firm. Membership and role are re-resolved before re-issuing access."""
+    await assert_session_active(session, principal)
     available = {tenant.id: tenant for tenant in await _memberships(session, principal.user_id)}
     selected = available.get(payload.tenant_id)
     if selected is None:

@@ -81,6 +81,26 @@ class TenantContext:
         return has_permission(self.role, permission, manager_can_approve=self.manager_can_approve)
 
 
+async def assert_session_active(session: AsyncSession, principal: Principal) -> None:
+    """Reject access tokens whose auth session has been revoked (logout,
+    admin revocation, reuse-detection cascade). The JWT alone is not proof
+    of a live session: without this check a logged-out token stays usable
+    until expiry."""
+    await set_user_context(session, principal.user_id)
+    row = (
+        await session.execute(
+            text("SELECT revoked_at FROM auth_sessions WHERE id = :sid AND user_id = :uid"),
+            {"sid": str(principal.session_id), "uid": str(principal.user_id)},
+        )
+    ).first()
+    if row is None or row.revoked_at is not None:
+        raise AppError(
+            "SESSION_REVOKED",
+            "This session is no longer valid. Sign in again.",
+            status_code=401,
+        )
+
+
 async def _resolve_membership(
     session: AsyncSession, user_id: uuid.UUID, tenant_id: uuid.UUID
 ) -> tuple[str, bool] | None:
@@ -106,6 +126,8 @@ async def get_tenant_context(principal: CurrentPrincipal, session: DbSession) ->
         raise AppError(
             "TENANT_REQUIRED", "Select a firm before calling this endpoint.", status_code=400
         )
+
+    await assert_session_active(session, principal)
 
     resolved = await _resolve_membership(session, principal.user_id, principal.tenant_id)
     if resolved is None:
