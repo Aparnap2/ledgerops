@@ -502,17 +502,17 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M3 — Deterministic validation, duplicates, exceptions
 
-### T-3.1 — Rules engine core — 🔄 IN PROGRESS (delegated)
+### T-3.1 — Rules engine core — ✅ DONE (`7ed1378`)
 - **Scope:** rule protocol, registry by id+version, Decimal arithmetic, configurable tolerances, result serialization, `ruleset_version` frozen per run.
 - **Accept:** same input+version → byte-identical results; tolerance boundary tests; engine imports no LLM code.
 - **Phase:** UNIT · **Deps:** T-2.1
 
-### T-3.2 — Rules VAL-001…VAL-010 — ⏳ TODO
+### T-3.2 — Rules VAL-001…VAL-010 — 🔄 IN PROGRESS (delegated)
 - **Scope:** required fields, date validity, period plausibility, GSTIN format/checksum, supplier match, line totals, tax reconciliation, grand total, duplicate hook, supporting-doc hook.
 - **Accept:** spec §12.2 validation cases pass; mismatch → exception with evidence (expected/extracted/difference) and never a fraud claim.
 - **Phase:** UNIT · **Deps:** T-3.1
 
-### T-3.3 — Duplicate detection — 🔄 IN PROGRESS (delegated)
+### T-3.3 — Duplicate detection — ✅ DONE (`623effa`)
 - **Scope:** candidate scoring on sha256, supplier GSTIN, invoice number, date, amount, client; never auto-delete/reject; deterministic ordering.
 - **Accept:** exact hash + invoice match flagged; credit note / revised invoice stays reviewable; no deletion path exists.
 - **Phase:** UNIT · **Deps:** T-3.2
