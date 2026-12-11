@@ -24,6 +24,7 @@ from apps.api.routes.exports import router as exports_router
 from apps.api.routes.followups import router as followups_router
 from apps.api.routes.integrations import router as integrations_router
 from apps.api.routes.members import router as members_router
+from apps.api.routes.metrics import router as metrics_router
 from apps.api.routes.review import router as review_router
 from apps.api.routes.tasks import router as tasks_router
 from backend.infrastructure.cache import check_redis, close_redis
@@ -98,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(audit_router)
     app.include_router(dashboard_router)
     app.include_router(followups_router)
+    app.include_router(metrics_router)
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:
