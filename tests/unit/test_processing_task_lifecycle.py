@@ -13,13 +13,16 @@ import asyncio
 import threading
 import time
 import uuid
+from decimal import Decimal
 from typing import Any
 
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
+from contracts.extraction.models import DocumentType
 
 from apps.worker import processing_tasks
 from apps.worker.processing_tasks import StaleClaimError, _run_async_flow
+from backend.infrastructure.ai.protocols import ClassificationResult, ProviderOutputError
 from backend.infrastructure.config import get_settings
 
 LEDGER_ENTRY: dict[str, Any] = {
@@ -112,3 +115,128 @@ def test_timeout_waits_for_blocked_provider_call_before_raising(
     assert state["peak"] == 1
     assert intervals[0][1] <= intervals[1][0]
     assert state["saw_cancel"] == [True, False]
+
+
+class _FakeStorage:
+    async def get_bytes(self, key: str) -> bytes:
+        return b"%PDF-fake-bytes"
+
+
+class _BlockingBadExtractor:
+    """Provider call blocks, then returns deterministic ProviderOutputError."""
+
+    def __init__(self, release: threading.Event, finished: threading.Event) -> None:
+        self._release = release
+        self._finished = finished
+
+    def classify(self, *, filename: str, mime_type: str, content: bytes) -> Any:
+        try:
+            self._release.wait(5.0)
+            raise ProviderOutputError("malformed provider output")
+        finally:
+            self._finished.set()
+
+    def extract(self, **kwargs: Any) -> Any:
+        raise AssertionError("extract must not be reached")
+
+
+class _RetryExtractor:
+    def classify(self, *, filename: str, mime_type: str, content: bytes) -> ClassificationResult:
+        return ClassificationResult(
+            document_type=DocumentType.PURCHASE_INVOICE, confidence=Decimal("0.95")
+        )
+
+    def extract(self, **kwargs: Any) -> Any:
+        raise AssertionError("classification parks for review; extract not reached")
+
+
+def test_cancelled_deterministic_error_does_not_mutate_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Blocked call raises ProviderOutputError AFTER the deadline cancels the
+    execution: the deterministic-error handler must not write the FAILED
+    transition; stats still reach the ledger path; the retry proceeds."""
+    mutations: dict[str, list[Any]] = {"failed": [], "applied": [], "persisted": []}
+
+    async def _fake_load(factory: Any, *, tenant_id: Any, document_id: Any) -> dict[str, Any]:
+        return {
+            "status": "CLASSIFYING",
+            "document_type": None,
+            "storage_key": "key-1",
+            "mime_type": "application/pdf",
+            "original_filename": "bill.pdf",
+            "sha256": "0" * 64,
+            "client_id": str(uuid.uuid4()),
+        }
+
+    async def _spy_failed(*args: Any, **kwargs: Any) -> None:
+        mutations["failed"].append((args, kwargs))
+
+    async def _spy_apply(*args: Any, **kwargs: Any) -> str:
+        mutations["applied"].append((args, kwargs))
+        return "REVIEW_REQUIRED"
+
+    async def _spy_persist(*args: Any, **kwargs: Any) -> Any:
+        mutations["persisted"].append((args, kwargs))
+        raise AssertionError("extraction must not persist")
+
+    monkeypatch.setattr(processing_tasks, "_load_document", _fake_load)
+    monkeypatch.setattr(processing_tasks, "_transition_to_failed", _spy_failed)
+    monkeypatch.setattr(processing_tasks, "_apply_classification", _spy_apply)
+    monkeypatch.setattr(processing_tasks, "_persist_extraction", _spy_persist)
+
+    release = threading.Event()
+    classify_finished = threading.Event()
+    cancel_event = threading.Event()
+    base_kwargs: dict[str, Any] = {
+        "tenant_id": uuid.uuid4(),
+        "document_id": uuid.uuid4(),
+        "run_id": uuid.uuid4(),
+        "document_version_id": uuid.uuid4(),
+        "storage": _FakeStorage(),
+    }
+
+    timer = threading.Timer(1.2, release.set)
+    timer.start()
+    try:
+        started = time.monotonic()
+        with pytest.raises(SoftTimeLimitExceeded) as exc_info:
+            _run_async_flow(
+                get_settings(),
+                extractor=_BlockingBadExtractor(release, classify_finished),
+                cancel_event=cancel_event,
+                timeout_seconds=0.4,
+                **base_kwargs,
+            )
+        elapsed = time.monotonic() - started
+    finally:
+        timer.cancel()
+
+    # Cancellation landed while the call was blocked; the timeout propagated
+    # only after the child thread (and its provider call) had exited -- the
+    # point at which the task-level handler may release the claim.
+    assert cancel_event.is_set()
+    assert classify_finished.is_set()
+    assert elapsed >= 1.2
+    # No state mutation from the cancelled execution.
+    assert mutations["failed"] == []
+    assert mutations["applied"] == []
+    assert mutations["persisted"] == []
+    # Provider spend/stats still available to the task-level ledger path.
+    carried = getattr(exc_info.value, "provider_call_stats", None)
+    assert isinstance(carried, list) and len(carried) == 1
+    assert carried[0]["operation"] == "CLASSIFY"
+    assert carried[0]["status"] == "FAILED"
+    assert carried[0]["error_type"] == "ProviderOutputError"
+
+    # Retry owns the run and proceeds (fresh cancel event per execution).
+    result, _stats = _run_async_flow(
+        get_settings(),
+        extractor=_RetryExtractor(),
+        cancel_event=threading.Event(),
+        timeout_seconds=5.0,
+        **base_kwargs,
+    )
+    assert result["review_required"] is True
+    assert len(mutations["applied"]) == 1
+    assert mutations["failed"] == []

@@ -844,6 +844,7 @@ async def _validate_extraction(
     extraction_id: uuid.UUID,
     stats: list[dict[str, Any]],
     handle: RunClaimHandle | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Run deterministic validation; AppError/ValidationError is terminal.
 
@@ -867,6 +868,8 @@ async def _validate_extraction(
                 await session.rollback()
                 raise
     except (AppError, ValidationError) as exc:
+        if cancel_event is not None and cancel_event.is_set():
+            raise StaleClaimError("execution cancelled by timeout") from None
         await _fail_extraction_and_document(
             factory,
             tenant_id=tenant_id,
@@ -995,6 +998,7 @@ async def _classify_and_extract_async(
                     extraction_id=extraction_id,
                     stats=stats,
                     handle=handle,
+                    cancel_event=cancel_event,
                 )
                 return (result, stats)
             if status not in ("RECEIVED", "CLASSIFYING", "EXTRACTING"):
@@ -1137,9 +1141,21 @@ async def _classify_and_extract_async(
                 extraction_id=extraction_id,
                 stats=stats,
                 handle=handle,
+                cancel_event=cancel_event,
             )
             return (validation_outcome, stats)
         except (ProviderConfigError, ProviderOutputError, ValidationError) as exc:
+            # Cancelled while the provider call was in flight: propagate the
+            # cancellation (stats ride along via the outer handler) and let
+            # the retry own the outcome -- a cancelled execution must not
+            # mutate document state.
+            try:
+                _raise_if_cancelled()
+            except StaleClaimError as stale:
+                # Sibling except handlers do not run for exceptions raised
+                # inside this handler, so attach the ledger stats here.
+                _attach_stats(stale)
+                raise
             await _transition_to_failed(
                 factory, tenant_id=tenant_id, document_id=document_id, run_id=run_id, handle=handle
             )
