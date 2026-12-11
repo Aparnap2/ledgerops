@@ -434,6 +434,8 @@ async def reprocess_document(
     tenant_id: uuid.UUID,
     actor_id: uuid.UUID,
     document_id: uuid.UUID,
+    actor_role: object = None,
+    manager_can_approve: bool = False,
 ) -> dict[str, Any]:
     """Reset a FAILED document to RECEIVED with a fresh QUEUED run.
 
@@ -444,6 +446,8 @@ async def reprocess_document(
     """
     from backend.application.services.document_states import (
         DocumentStatus,
+        TransitionContext,
+        assert_guard,
         assert_transition,
     )
 
@@ -471,6 +475,16 @@ async def reprocess_document(
             status_code=409,
         ) from exc
     assert_transition(current, DocumentStatus.RECEIVED)
+    assert_guard(
+        current,
+        DocumentStatus.RECEIVED,
+        TransitionContext(
+            actor_id=actor_id,
+            actor_type="USER",
+            role=actor_role,
+            manager_can_approve=manager_can_approve,
+        ),
+    )
 
     version = (
         await session.execute(  # type: ignore[attr-defined]

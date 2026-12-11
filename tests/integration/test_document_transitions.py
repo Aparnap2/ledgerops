@@ -88,7 +88,7 @@ async def _transition(
                 session,
                 tenant_id=uuid.UUID(tenant_id),
                 actor=actor,
-                document_id=uuid.UUID(document_id),
+                document_id=document_id,
                 target=target,
             )
         except BaseException:
@@ -221,3 +221,76 @@ async def test_cross_tenant_document_is_404(
         == "RECEIVED"
     )
     assert _audit_row(test_database_url, document_id) is None
+
+
+async def test_retry_by_system_actor_is_denied_atomically(
+    app_settings: object, seeded_tenants: dict[str, str], test_database_url: URL
+) -> None:
+    document_id = _insert_document(
+        test_database_url,
+        tenant_id=seeded_tenants["tenant_a"],
+        client_id=seeded_tenants["client_a"],
+        status="FAILED",
+    )
+    before_audits = _db_value(
+        test_database_url,
+        "SELECT count(*) FROM audit_events WHERE resource_id = :id",
+        {"id": document_id},
+    )
+
+    with pytest.raises(AppError) as error:
+        await _transition(
+            tenant_id=seeded_tenants["tenant_a"],
+            actor=TransitionContext(actor_id=None, actor_type="SYSTEM", role=TenantRole.OWNER),
+            document_id=document_id,
+            target=DocumentStatus.RECEIVED,
+        )
+
+    assert error.value.code == "FORBIDDEN"
+    assert error.value.status_code == 403
+    # Atomic denial: status and audit trail unchanged.
+    assert (
+        _db_value(
+            test_database_url,
+            "SELECT status FROM documents WHERE id = :id",
+            {"id": document_id},
+        )
+        == "FAILED"
+    )
+    assert (
+        _db_value(
+            test_database_url,
+            "SELECT count(*) FROM audit_events WHERE resource_id = :id",
+            {"id": document_id},
+        )
+        == before_audits
+    )
+
+
+async def test_retry_by_authorized_user_succeeds_with_audit(
+    app_settings: object, seeded_tenants: dict[str, str], test_database_url: URL
+) -> None:
+    document_id = _insert_document(
+        test_database_url,
+        tenant_id=seeded_tenants["tenant_a"],
+        client_id=seeded_tenants["client_a"],
+        status="FAILED",
+    )
+
+    record = await _transition(
+        tenant_id=seeded_tenants["tenant_a"],
+        actor=TransitionContext(
+            actor_id=uuid.UUID(seeded_tenants["user_a"]),
+            actor_type="USER",
+            role=TenantRole.BOOKKEEPER,
+        ),
+        document_id=document_id,
+        target=DocumentStatus.RECEIVED,
+    )
+
+    assert record["status"] == "RECEIVED"
+    audit = _audit_row(test_database_url, document_id)
+    assert audit is not None
+    assert audit["actor_type"] == "USER"
+    assert audit["before_data"] == {"status": "FAILED"}
+    assert audit["after_data"] == {"status": "RECEIVED"}

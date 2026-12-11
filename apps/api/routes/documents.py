@@ -101,6 +101,8 @@ async def reprocess_document(
         tenant_id=context.tenant_id,
         actor_id=context.user_id,
         document_id=document_id,
+        actor_role=context.role,
+        manager_can_approve=context.manager_can_approve,
     )
     return ReprocessOut(
         document=DocumentOut.model_validate(result["document"]),

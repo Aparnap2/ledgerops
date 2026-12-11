@@ -211,7 +211,6 @@ def test_export_by_authorized_user_is_allowed() -> None:
         (DocumentStatus.RECEIVED, DocumentStatus.FAILED),
         (DocumentStatus.CLASSIFYING, DocumentStatus.EXTRACTING),
         (DocumentStatus.VALIDATING, DocumentStatus.FAILED),
-        (DocumentStatus.FAILED, DocumentStatus.RECEIVED),
         (DocumentStatus.EXPORTED, DocumentStatus.ARCHIVED),
         (DocumentStatus.REJECTED, DocumentStatus.ARCHIVED),
     ],
@@ -223,6 +222,47 @@ def test_non_guarded_targets_have_no_human_guard(
     assert_guard(current, target, _ctx(actor_type="SYSTEM", role=None))
     assert_guard(current, target, _ctx(role=TenantRole.BOOKKEEPER))
     assert_guard(current, target, _ctx(role="UNKNOWN_ROLE"))
+
+
+def test_retry_by_system_actor_is_forbidden() -> None:
+    # Spec §6.1: FAILED -> RECEIVED is an *authorized retry* — never a
+    # pipeline transition, even for a SYSTEM actor carrying an OWNER role.
+    with pytest.raises(AppError) as excinfo:
+        assert_guard(
+            DocumentStatus.FAILED,
+            DocumentStatus.RECEIVED,
+            _ctx(actor_type="SYSTEM", role=TenantRole.OWNER),
+        )
+    assert excinfo.value.code == "FORBIDDEN"
+    assert excinfo.value.status_code == 403
+
+
+def test_retry_by_unauthorized_user_is_forbidden() -> None:
+    for role in (TenantRole.AUDITOR, "UNKNOWN_ROLE", None):
+        with pytest.raises(AppError) as excinfo:
+            assert_guard(
+                DocumentStatus.FAILED,
+                DocumentStatus.RECEIVED,
+                _ctx(role=role),
+            )
+        assert excinfo.value.code == "FORBIDDEN"
+        assert excinfo.value.status_code == 403
+
+
+def test_retry_by_upload_authorized_user_is_allowed() -> None:
+    for role in (
+        TenantRole.BOOKKEEPER,
+        TenantRole.OWNER,
+        TenantRole.ADMIN,
+        TenantRole.OPERATIONS_MANAGER,
+        TenantRole.SENIOR_ACCOUNTANT,
+        TenantRole.CLIENT_USER,
+    ):
+        assert_guard(
+            DocumentStatus.FAILED,
+            DocumentStatus.RECEIVED,
+            _ctx(role=role),
+        )
 
 
 def test_transition_context_defaults_manager_flag_off() -> None:

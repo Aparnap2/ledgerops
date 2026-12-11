@@ -5,6 +5,7 @@ The canonical implementation lives in backend.domain.workflows.state_machine
 """
 
 from backend.domain.workflows.state_machine import (
+    RETRY_PERMISSION,
     TRANSITIONS,
     DocumentStatus,
     TransitionContext,
@@ -14,6 +15,7 @@ from backend.domain.workflows.state_machine import (
 )
 
 __all__ = [
+    "RETRY_PERMISSION",
     "TRANSITIONS",
     "DocumentStatus",
     "TransitionContext",

@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 25
 - Remaining: 24
-- Current milestone: M1 — Document infrastructure
+- Current milestone: M2 — AI processing (founder checkpoint review)
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
@@ -62,8 +62,16 @@ provider, no mandatory paid infrastructure.
 - [x] T-1.7 Document inbox API — `8687edf`
 - [x] T-1.8 Inbox + upload UI — `0a202e3`
 - [x] T-1.9 Integration contract + Mockoon evidence (migration 0013) — `d5140d9`
-- [ ] M1 (T-1.1…T-1.9) → **Gate B** — evidence complete, awaiting founder review
-- [ ] M2 (T-2.1…T-2.7) → IC-2
+- [x] **Gate B** — APPROVED by founder 2026-12-11 (M1 accepted at `e22edc9` + remediation `fb266b7`; PR #1 remains draft/unmerged)
+- [x] T-2.1 Extraction contracts — `b369fcd`
+- [x] T-2.2 Document state machine — `4d64cc6`
+- [x] T-2.3 Provider protocols + stub pipeline (migration 0016) — `cbdbaf6`
+- [x] T-2.4 OCR adapter — `844311f`
+- [x] T-2.7 Classification handling (migration 0017) — `26edc0f`
+- [x] T-2.6 Evaluation harness (gold set) — `db281bb`
+- [ ] T-2.5 Real AI adapter — DEFERRED to Gate V (founder decision)
+- [ ] M2 founder checkpoint sign-off — held pending retry-authorization remediation (in progress)
+- [ ] IC-2 (before Gate C): deterministic rules, duplicate candidates, exception idempotency — M3 scope, not M2 completion
 - [ ] M3 (T-3.1…T-3.6) → **Gate C**
 - [ ] M4 (T-4.1…T-4.8) → **Gate V**, then **Gate E**
 - [ ] M5 (T-5.1…T-5.4) → **Gate D1**
@@ -437,7 +445,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Scope:** `integration_connections` + `integration_events` receipts (migration 0013); Gmail adapter (sync HTTP client) behind the provider port; notification-only webhook (persist + dedupe + outbox, ack 202); worker consumer fetching via adapter into the shared upload pipeline; history reconciliation + watch renewal tasks; Mockoon env (`infrastructure/mockoon/gmail.json`, compose `mock-gmail` on :3001).
 - **Accept (Gate B):** duplicate notification → one document; invalid webhook auth → 401; provider 429 → bounded retry; provider 500 × retries → DLQ; missed notification recovered by reconciliation; tenant isolation across connections/events/documents; IMAP inactive unless configured; Mockoon tests need no live Gmail credentials.
 - **Phase:** INTEGRATION · **Deps:** T-1.3, T-1.4, T-1.5
-- **Result:** connection-authority webhook (per-connection secret), durable deduplicated receipts, worker fetch via Gmail adapter into the shared pipeline, history reconciliation + watch renewal, IMAP manual fallback only. **Gate B remediation (migrations 0014+0015):** `integration_message_claims` gives (connection, provider_message_id) a single DB-enforced owner with per-execution claim tokens + monotonic generation fencing (conditional heartbeat/finish; stale workers rejected, incl. same-receipt simultaneous executions), 60s heartbeat TTL takeover run by a dedicated heartbeat thread (SQL-side expiry, status-guarded CAS so COMPLETED claims cannot resurrect), attachment-level identity rows (`integration_attachment_ingestions`) linking each provider attachment to its document transactionally, and a stable per-attachment idempotency key as the upload backstop so a superseded worker cannot commit a duplicate document — concurrent duplicates, takeover-during-ingest, crash-after-upload, and stale-completion scenarios proven by real-Postgres concurrency tests (208 pytest). **GitGuardian triage (2026-12-11):** every flagged value in `.env.example`/`docker-compose.yml` history is the same documented local-dev default family (`ledgerops_local_dev`, `local-dev-only-not-a-real-secret`); no real credential was committed or reused; files annotated local-only and production startup rejects the default JWT secret. Awaiting founder Gate B re-review.
+- **Result:** connection-authority webhook (per-connection secret), durable deduplicated receipts, worker fetch via Gmail adapter into the shared pipeline, history reconciliation + watch renewal, IMAP manual fallback only. **Gate B remediation (migrations 0014+0015):** `integration_message_claims` gives (connection, provider_message_id) a single DB-enforced owner with per-execution claim tokens + monotonic generation fencing (conditional heartbeat/finish; stale workers rejected, incl. same-receipt simultaneous executions), 60s heartbeat TTL takeover run by a dedicated heartbeat thread (SQL-side expiry, status-guarded CAS so COMPLETED claims cannot resurrect), attachment-level identity rows (`integration_attachment_ingestions`) linking each provider attachment to its document transactionally, and a stable per-attachment idempotency key as the upload backstop so a superseded worker cannot commit a duplicate document — concurrent duplicates, takeover-during-ingest, crash-after-upload, and stale-completion scenarios proven by real-Postgres concurrency tests (208 pytest). **GitGuardian triage (2026-12-11):** every flagged value in `.env.example`/`docker-compose.yml` history is the same documented local-dev default family (`ledgerops_local_dev`, `local-dev-only-not-a-real-secret`); no real credential was committed or reused; files annotated local-only and production startup rejects the default JWT secret. Gate B APPROVED by founder 2026-12-11.
 
 ---
 
@@ -483,9 +491,9 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 ### T-2.6 — Evaluation harness (gold set) — ✅ DONE
 - **Scope:** `evals/` dataset loader, per-field metrics (exact match, date, amount, GSTIN, line items, evidence coverage, false/missed exception). Separate command; never in the dev loop.
 - **Accept:** `uv run python -m evals.run --dataset gold-v1` produces per-field report; CI job is nightly/manual only.
-- **Phase:** EVAL · **Deps:** T-2.5
+- **Phase:** EVAL · **Deps:** T-2.3 stub (T-2.5 real provider deferred to Gate V by founder decision; gold set measures stub fidelity until then)
 
-### T-2.7 — Classification result handling — ⏳ TODO
+### T-2.7 — Classification result handling — ✅ DONE
 - **Scope:** supported-type allow-list, confidence threshold → REVIEW_REQUIRED, UNKNOWN never guessed, classification record persisted.
 - **Accept:** ambiguous doc → `UNSUPPORTED_DOCUMENT` exception + review, no fabricated type.
 - **Phase:** UNIT · **Deps:** T-2.2,T-2.3

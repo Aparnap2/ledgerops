@@ -77,17 +77,35 @@ class TransitionContext:
     manager_can_approve: bool = False
 
 
+# Spec §6.1: FAILED -> RECEIVED is an "authorized retry" — a user-initiated
+# reset, never an automated pipeline transition. The upload permission is
+# the retry permission (same authority as the reprocess endpoint requires).
+RETRY_PERMISSION = Permission.UPLOAD_DOCUMENTS
+
+
 def assert_guard(current: DocumentStatus, target: DocumentStatus, ctx: TransitionContext) -> None:
-    """Human-only guards for APPROVED and EXPORTED; no guard elsewhere.
+    """Human-only guards for APPROVED, EXPORTED and retry (FAILED -> RECEIVED).
 
     Approval is a human accounting decision (spec §6.1: "Only authorized
     humans can approve"), so a SYSTEM actor is denied even with a privileged
     role attached. Export is likewise restricted to an authorized human; the
-    transition table already restricts its source to APPROVED. Every other
-    target is pipeline/automation work and carries no guard here — SYSTEM
-    transitions therefore skip human guards except through these two targets.
+    transition table already restricts its source to APPROVED. Retry is a
+    user-initiated reset (spec: "Authorized retry"): SYSTEM actors and users
+    without the upload/retry permission are denied at this domain boundary,
+    not just at the endpoint. Every other target is pipeline/automation work
+    and carries no guard here.
     """
-    if target is DocumentStatus.APPROVED and (
+    if (
+        current is DocumentStatus.FAILED
+        and target is DocumentStatus.RECEIVED
+        and (ctx.actor_type != "USER" or not has_permission(ctx.role, RETRY_PERMISSION))
+    ):
+        raise AppError(
+            "FORBIDDEN",
+            "Only an authorized user can retry a failed document.",
+            status_code=403,
+        )
+    elif target is DocumentStatus.APPROVED and (
         ctx.actor_type != "USER"
         or not has_permission(
             ctx.role,
