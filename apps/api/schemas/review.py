@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from apps.api.schemas.documents import DocumentOut, VersionOut
-from apps.api.schemas.exceptions import ExceptionOut
+from apps.api.schemas.exceptions import AuditEntryOut, ExceptionOut
 
 
 class ExtractionOut(BaseModel):
@@ -74,5 +74,6 @@ class ReviewBundleOut(BaseModel):
     validation: ValidationOut | None
     exceptions: list[ExceptionOut]
     corrections: list[CorrectionOut]
+    audit_trail: list[AuditEntryOut]
     client: ClientSummaryOut | None
     period: PeriodSummaryOut | None

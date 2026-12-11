@@ -181,6 +181,7 @@ async def download_document(
     session: DbSession,
     context: CurrentTenant,
     storage: StorageDep,
+    inline: bool = Query(default=False),
 ) -> Response:
     _require_document_read(context)
     storage_key, mime_type, filename = await document_service.get_storage_key(
@@ -203,8 +204,9 @@ async def download_document(
 
     safe_name = Path(filename).name or "document"
     quoted = quote(safe_name, safe="")
+    disposition = "inline" if inline else "attachment"
     return StreamingResponse(
         storage.get_stream(storage_key),
         media_type=mime_type,
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+        headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{quoted}"},
     )

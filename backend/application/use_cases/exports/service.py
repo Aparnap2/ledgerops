@@ -52,7 +52,7 @@ EXPORT_COLUMNS = (
 )
 
 
-def _export_dict(row: Mapping[str, Any]) -> dict[str, Any]:
+def _export_dict(row: Any) -> dict[str, Any]:
     """JSON-safe export dict (DB-shaped keys) from a row mapping."""
     return ExportRecord.model_validate(dict(row)).model_dump(mode="json")
 

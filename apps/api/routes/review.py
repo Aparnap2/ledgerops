@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth.dependencies import DbSession, TenantContext, require
 from apps.api.schemas.documents import DocumentOut, VersionOut
-from apps.api.schemas.exceptions import ExceptionOut
+from apps.api.schemas.exceptions import AuditEntryOut, ExceptionOut
 from apps.api.schemas.review import (
     ClientSummaryOut,
     CorrectionOut,
@@ -197,6 +197,16 @@ async def _load_period(
     )
 
 
+def _audit_public(row: Any) -> dict[str, Any]:
+    """Audit row for the wire: internal storage keys never leave the API."""
+    public = dict(row)
+    for key in ("before_data", "after_data"):
+        value = public.get(key)
+        if isinstance(value, dict):
+            public[key] = {k: v for k, v in value.items() if k != "storage_key"}
+    return public
+
+
 @router.get("/{document_id}/review-bundle", response_model=ReviewBundleOut)
 async def get_review_bundle(
     document_id: uuid.UUID,
@@ -234,6 +244,20 @@ async def get_review_bundle(
         tenant_id=tenant_id,
         period_id=document["period_id"],
     )
+    audit_rows = (
+        (
+            await session.execute(
+                text(
+                    "SELECT actor_type, actor_id, action, before_data, after_data, created_at "
+                    "FROM audit_events WHERE tenant_id = :t AND resource_id = :rid "
+                    "ORDER BY created_at DESC, id DESC LIMIT 100"
+                ),
+                {"t": str(tenant_id), "rid": str(document_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
 
     return ReviewBundleOut(
         document=DocumentOut.model_validate(document),
@@ -246,6 +270,7 @@ async def get_review_bundle(
         ),
         exceptions=[ExceptionOut.model_validate(row) for row in exception_rows],
         corrections=[CorrectionOut.model_validate(row) for row in correction_rows],
+        audit_trail=[AuditEntryOut.model_validate(_audit_public(row)) for row in audit_rows],
         client=ClientSummaryOut.model_validate(client_row) if client_row is not None else None,
         period=PeriodSummaryOut.model_validate(period_row) if period_row is not None else None,
     )

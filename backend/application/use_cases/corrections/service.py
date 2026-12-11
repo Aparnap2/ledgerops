@@ -225,7 +225,7 @@ async def _supersede_approvals(
         ),
         {"t": str(tenant_id), "d": str(document_id)},
     )
-    count = int(result.rowcount or 0)
+    count = int(getattr(result, "rowcount", 0) or 0)
     if count:
         await audit.record(
             session,

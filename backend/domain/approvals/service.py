@@ -59,8 +59,8 @@ def _snapshot_hash(snapshot: dict[str, Any]) -> str:
 
 async def _load_corrections_applied(
     session: object, *, tenant_id: uuid.UUID, document_id: uuid.UUID
-) -> list[str]:
-    """Ids of corrections applied to the document, or [] until T-4.2 lands.
+) -> list[dict[str, Any]]:
+    """Corrections applied to the document (id/field/after), or [] pre-T-4.2.
 
     Existence is probed via ``information_schema`` once per approval so
     the snapshot works unchanged before migration 0020 is applied (empty
@@ -81,7 +81,7 @@ async def _load_corrections_applied(
         (
             await session.execute(  # type: ignore[attr-defined]
                 text(
-                    "SELECT id FROM document_corrections "
+                    "SELECT id, field_name, after_value FROM document_corrections "
                     "WHERE tenant_id = :t AND document_id = :d "
                     "ORDER BY created_at ASC, id ASC"
                 ),
@@ -91,7 +91,32 @@ async def _load_corrections_applied(
         .mappings()
         .all()
     )
-    return [str(row["id"]) for row in rows]
+    return [dict(row) for row in rows]
+
+
+def _effective_extraction(extracted_data: Any, corrections: list[dict[str, Any]]) -> Any:
+    """Apply corrections to evidenced extraction values (deep copy).
+
+    Corrected fields keep their page/source_text evidence but lose the
+    extractor confidence (None = manually corrected, distinguishable from
+    machine-extracted values). Corrections whose field is absent from the
+    extraction are added as bare evidenced values.
+    """
+    import copy
+
+    effective = copy.deepcopy(extracted_data)
+    if not isinstance(effective, dict):
+        return effective
+    for correction in corrections:
+        field_name = str(correction["field_name"])
+        after = correction["after_value"]
+        current = effective.get(field_name)
+        if isinstance(current, dict) and "value" in current:
+            current["value"] = after
+            current["confidence"] = None
+        else:
+            effective[field_name] = {"value": after, "confidence": None, "page": None}
+    return effective
 
 
 def _blocking_codes(exception_codes: list[str], validation_run: dict[str, Any] | None) -> list[str]:
@@ -269,10 +294,18 @@ async def create_approval(
             "ruleset_version": (
                 str(validation_run["rule_set_version"]) if validation_run is not None else None
             ),
-            "extraction": extraction["extracted_data"],
-            "corrections_applied": await _load_corrections_applied(
-                session, tenant_id=tenant_id, document_id=document_id
+            "extraction": _effective_extraction(
+                extraction["extracted_data"],
+                await _load_corrections_applied(
+                    session, tenant_id=tenant_id, document_id=document_id
+                ),
             ),
+            "corrections_applied": [
+                str(c["id"])
+                for c in await _load_corrections_applied(
+                    session, tenant_id=tenant_id, document_id=document_id
+                )
+            ],
             "document": {
                 "id": str(document["id"]),
                 "client_id": str(document["client_id"])

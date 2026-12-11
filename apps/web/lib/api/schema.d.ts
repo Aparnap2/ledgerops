@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/documents/{document_id}/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Document Approval */
+        post: operations["create_document_approval_api_documents__document_id__approvals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -165,6 +182,23 @@ export interface paths {
         put?: never;
         /** Create Period */
         post: operations["create_period_api_clients__client_id__periods_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{document_id}/corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Document Correction */
+        post: operations["create_document_correction_api_documents__document_id__corrections_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -343,6 +377,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{document_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Export */
+        post: operations["create_export_api_documents__document_id__exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exports/{export_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Export */
+        get: operations["get_export_api_exports__export_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exports/{export_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Export */
+        get: operations["download_export_api_exports__export_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/gmail/notifications": {
         parameters: {
             query?: never;
@@ -410,6 +495,29 @@ export interface paths {
         head?: never;
         /** Update Member */
         patch: operations["update_member_api_members__user_id__patch"];
+        trace?: never;
+    };
+    "/api/documents/{document_id}/review-bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review Bundle
+         * @description Assemble the review workspace bundle for one document.
+         *
+         *     Cross-tenant and unknown ids both answer the same 404, so existence
+         *     in another firm is never leaked.
+         */
+        get: operations["get_review_bundle_api_documents__document_id__review_bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/tasks": {
@@ -492,6 +600,64 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ApprovalCreateRequest
+         * @description One human decision on the extraction the reviewer was looking at.
+         */
+        ApprovalCreateRequest: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "APPROVE" | "REJECT" | "RETURN";
+            /** Comments */
+            comments?: string | null;
+            /**
+             * Expected Extraction Id
+             * Format: uuid
+             */
+            expected_extraction_id: string;
+        };
+        /**
+         * ApprovalOut
+         * @description A recorded approval decision.
+         */
+        ApprovalOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /**
+             * Reviewer Id
+             * Format: uuid
+             */
+            reviewer_id: string;
+            /** Decision */
+            decision: string;
+            /** Comments */
+            comments: string | null;
+            /** Approved Data */
+            approved_data: {
+                [key: string]: unknown;
+            } | null;
+            /** Extraction Id */
+            extraction_id: string | null;
+            /** Validation Run Id */
+            validation_run_id: string | null;
+            /** Superseded At */
+            superseded_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /**
          * AuditEntryOut
          * @description One audit-trail entry on an exception detail response.
@@ -581,6 +747,25 @@ export interface components {
              */
             updated_at: string;
         };
+        /**
+         * ClientSummaryOut
+         * @description Client context for the review workspace (no tenant-internal fields).
+         */
+        ClientSummaryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Legal Name */
+            legal_name: string;
+            /** Display Name */
+            display_name: string | null;
+            /** Gstin */
+            gstin: string | null;
+            /** Email */
+            email: string | null;
+        };
         /** ClientUpdate */
         ClientUpdate: {
             /** Legal Name */
@@ -597,6 +782,21 @@ export interface components {
             metadata?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * CorrectionCreateRequest
+         * @description One immutable correction; ``value`` is validated per field type.
+         */
+        CorrectionCreateRequest: {
+            /**
+             * Extraction Id
+             * Format: uuid
+             */
+            extraction_id: string;
+            /** Field Name */
+            field_name: string;
+            /** Value */
+            value: unknown;
         };
         /**
          * DismissRequest
@@ -828,6 +1028,97 @@ export interface components {
          * @enum {string}
          */
         ExceptionStatus: "OPEN" | "IN_PROGRESS" | "WAITING_FOR_CLIENT" | "RESOLVED" | "DISMISSED";
+        /**
+         * ExportCreateRequest
+         * @description Create an export of a document's approved snapshot.
+         */
+        ExportCreateRequest: {
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "CSV" | "JSON";
+            /** Approval Id */
+            approval_id?: string | null;
+        };
+        /**
+         * ExportOut
+         * @description One export job row as returned by the exports API.
+         */
+        ExportOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
+            /**
+             * Export Format
+             * @enum {string}
+             */
+            export_format: "CSV" | "JSON";
+            /** Status */
+            status: string;
+            /** Content Hash */
+            content_hash: string | null;
+            /** Storage Key */
+            storage_key: string | null;
+            /** Error */
+            error: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ExtractionOut
+         * @description Latest succeeded extraction for the document under review.
+         */
+        ExtractionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Provider */
+            provider: string;
+            /** Model Name */
+            model_name: string | null;
+            /** Prompt Version */
+            prompt_version: string | null;
+            /** Schema Version */
+            schema_version: string;
+            /** Processing Status */
+            processing_status: string;
+            /** Extracted Data */
+            extracted_data: {
+                [key: string]: unknown;
+            };
+            /** Confidence Data */
+            confidence_data: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -979,6 +1270,29 @@ export interface components {
             created_at: string;
         };
         /**
+         * PeriodSummaryOut
+         * @description Accounting-period context for the review workspace.
+         */
+        PeriodSummaryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /** Status */
+            status: string;
+        };
+        /**
          * ReopenRequest
          * @description Reopen a resolved/dismissed exception; the note is optional.
          */
@@ -1004,6 +1318,22 @@ export interface components {
         ResolveRequest: {
             /** Note */
             note: string;
+        };
+        /**
+         * ReviewBundleOut
+         * @description Everything the review workspace needs in one read (spec section 11.1).
+         */
+        ReviewBundleOut: {
+            document: components["schemas"]["DocumentOut"];
+            version: components["schemas"]["VersionOut"] | null;
+            extraction: components["schemas"]["ExtractionOut"] | null;
+            validation: components["schemas"]["ValidationOut"] | null;
+            /** Exceptions */
+            exceptions: components["schemas"]["ExceptionOut"][];
+            /** Corrections */
+            corrections: components["schemas"]["apps__api__schemas__review__CorrectionOut"][];
+            client: components["schemas"]["ClientSummaryOut"] | null;
+            period: components["schemas"]["PeriodSummaryOut"] | null;
         };
         /** RunOut */
         RunOut: {
@@ -1183,6 +1513,30 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * ValidationOut
+         * @description Latest validation run for the document under review.
+         */
+        ValidationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Rule Set Version */
+            rule_set_version: string;
+            /** Result */
+            result: string;
+            /** Results */
+            results: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** VersionOut */
         VersionOut: {
             /**
@@ -1202,6 +1556,69 @@ export interface components {
             /** Created By */
             created_by: string | null;
         };
+        /**
+         * CorrectionOut
+         * @description One stored document correction.
+         */
+        apps__api__schemas__corrections__CorrectionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /**
+             * Extraction Id
+             * Format: uuid
+             */
+            extraction_id: string;
+            /** Field Name */
+            field_name: string;
+            /** Before Value */
+            before_value?: unknown;
+            /** After Value */
+            after_value?: unknown;
+            /** Created By */
+            created_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * CorrectionOut
+         * @description One prior field correction (table arrives with T-4.2).
+         */
+        apps__api__schemas__review__CorrectionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Field Name */
+            field_name: string;
+            /** Before Value */
+            before_value: unknown;
+            /** After Value */
+            after_value: unknown;
+            /** Created By */
+            created_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1211,6 +1628,41 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    create_document_approval_api_documents__document_id__approvals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_api_auth_login_post: {
         parameters: {
             query?: never;
@@ -1592,6 +2044,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PeriodOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_document_correction_api_documents__document_id__corrections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["apps__api__schemas__corrections__CorrectionOut"];
                 };
             };
             /** @description Validation Error */
@@ -2006,6 +2493,103 @@ export interface operations {
             };
         };
     };
+    create_export_api_documents__document_id__exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_export_api_exports__export_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_export_api_exports__export_id__download_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     gmail_notifications_api_integrations_gmail_notifications_post: {
         parameters: {
             query?: never;
@@ -2130,6 +2714,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_review_bundle_api_documents__document_id__review_bundle_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewBundleOut"];
                 };
             };
             /** @description Validation Error */
