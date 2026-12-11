@@ -543,7 +543,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ### T-4.2 — Correction flow — ✅ DONE
 - **Version semantics (founder review decision):** `document_versions` tracks uploaded source-file versions only. Corrections are immutable ledger entries against a source extraction; effective corrected data = extraction replayed with all its corrections in order. Approval snapshots pin that effective extraction (corrected fields lose extractor confidence) plus `corrections_applied` ids and the source `document_version_id`. Review bundle exposes version (file) + extraction (original) + corrections separately, so provenance is never ambiguous. (`be16c44`)
-- **Scope:** correct fields → new `document_versions`/correction record (immutable history), re-run extraction validation on corrected data, audit before/after, invalidate stale approvals.
+- **Scope:** correct fields → immutable `document_corrections` ledger entry against the source extraction (no new `document_versions` row — those track uploaded source files only; see Version semantics above), re-run validation on the effective corrected data, audit before/after, invalidate stale approvals.
 - **Accept:** corrections are additive; original extraction retained; approved doc returns to REVIEW_REQUIRED on correction.
 - **Phase:** INTEGRATION · **Deps:** T-4.1,T-3.4
 
