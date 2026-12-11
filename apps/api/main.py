@@ -17,9 +17,11 @@ from apps.api.routes.auth import router as auth_router
 from apps.api.routes.checklists import router as checklists_router
 from apps.api.routes.clients import router as clients_router
 from apps.api.routes.corrections import router as corrections_router
+from apps.api.routes.dashboard import router as dashboard_router
 from apps.api.routes.documents import router as documents_router
 from apps.api.routes.exceptions import router as exceptions_router
 from apps.api.routes.exports import router as exports_router
+from apps.api.routes.followups import router as followups_router
 from apps.api.routes.integrations import router as integrations_router
 from apps.api.routes.members import router as members_router
 from apps.api.routes.review import router as review_router
@@ -94,7 +96,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tasks_router)
     app.include_router(checklists_router)
     app.include_router(audit_router)
-    # ROUTE-AUTO-DASHBOARD
+    app.include_router(dashboard_router)
+    app.include_router(followups_router)
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:
