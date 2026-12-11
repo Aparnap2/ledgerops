@@ -4,6 +4,7 @@ from backend.infrastructure.ai.ocr.tesseract import (
     TesseractOCRProvider,
     tesseract_provider,
 )
+from backend.infrastructure.ai.openrouter import OpenRouterExtractor
 from backend.infrastructure.ai.protocols import (
     ClassificationResult,
     DocumentExtractor,
@@ -13,6 +14,8 @@ from backend.infrastructure.ai.protocols import (
     OCRResult,
     ProviderError,
     ProviderOutputError,
+    ProviderRateLimited,
+    ProviderUnavailable,
 )
 from backend.infrastructure.ai.stub import (
     StubExtractor,
@@ -27,8 +30,11 @@ __all__ = [
     "OCRPage",
     "OCRProvider",
     "OCRResult",
+    "OpenRouterExtractor",
     "ProviderError",
     "ProviderOutputError",
+    "ProviderRateLimited",
+    "ProviderUnavailable",
     "StubExtractor",
     "TesseractOCRProvider",
     "extractor_from_settings",

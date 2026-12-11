@@ -13,7 +13,9 @@ Failure taxonomy drives Celery behaviour in
   does not DLQ.
 * :class:`ProviderError` — transient provider failure (rate limit, 5xx,
   timeout). The worker lets it propagate so Celery retries with backoff and
-  eventually dead-letters.
+  eventually dead-letters. :class:`ProviderRateLimited` (HTTP 429) and
+  :class:`ProviderUnavailable` (HTTP 5xx / transport failure) are the
+  retryable specialisations; both carry the HTTP ``status`` when known.
 """
 
 from dataclasses import dataclass
@@ -35,11 +37,30 @@ __all__ = [
     "OCRResult",
     "ProviderError",
     "ProviderOutputError",
+    "ProviderRateLimited",
+    "ProviderUnavailable",
 ]
 
 
 class ProviderError(Exception):
-    """Transient provider failure; safe to retry (Celery autoretry → DLQ)."""
+    """Transient provider failure; safe to retry (Celery autoretry → DLQ).
+
+    ``status`` is the HTTP status code when the failure came from an HTTP
+    response, else ``None``. Existing ``ProviderError(message)`` raises keep
+    working unchanged (``status`` defaults to ``None``).
+    """
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class ProviderRateLimited(ProviderError):
+    """HTTP 429 from the provider — retryable with backoff."""
+
+
+class ProviderUnavailable(ProviderError):
+    """HTTP 5xx or transport failure from the provider — retryable, then DLQ."""
 
 
 class ProviderOutputError(ProviderError):
@@ -72,11 +93,19 @@ class OCRResult:
 
 @dataclass(frozen=True)
 class ExtractionOutput:
-    """A validated extraction, its provenance, and overall confidence."""
+    """A validated extraction, its provenance, and overall confidence.
+
+    Gate V: live providers (OpenRouter) additionally populate ``cost_usd``
+    and ``latency_ms`` when the provider reports them; offline providers
+    such as the stub leave both ``None`` (the defaults keep every existing
+    construction working unchanged).
+    """
 
     extraction: EvidencedInvoiceExtraction
     metadata: ExtractionMetadata
     confidence: Decimal
+    cost_usd: Decimal | None = None
+    latency_ms: int | None = None
 
 
 @runtime_checkable
