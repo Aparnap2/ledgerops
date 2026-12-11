@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from apps.api.errors import register_error_handlers
 from apps.api.middleware.csrf import OriginGuardMiddleware
 from apps.api.middleware.request_context import RequestContextMiddleware
+from apps.api.routes.approvals import router as approvals_router
 from apps.api.routes.auth import router as auth_router
 from apps.api.routes.clients import router as clients_router
 from apps.api.routes.corrections import router as corrections_router
@@ -71,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
 
     register_error_handlers(app)
+    app.include_router(approvals_router)
     app.include_router(auth_router)
 
     @app.get("/metrics", include_in_schema=False, tags=["ops"])

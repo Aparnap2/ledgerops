@@ -5,6 +5,8 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from backend.application.use_cases.exports import models as export_models  # noqa: F401
+from backend.domain.approvals import models as approval_models  # noqa: F401
 from backend.domain.audit import models as audit_models  # noqa: F401
 from backend.domain.auth import models as auth_models  # noqa: F401
 from backend.domain.clients import models as client_models  # noqa: F401
