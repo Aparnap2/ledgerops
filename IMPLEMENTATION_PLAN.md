@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 37
 - Remaining: 12
-- Current milestone: Post-Gate-V wave — M4 completion (T-4.6–T-4.8), M5 reporting (T-5.1–T-5.4), M6 prep (T-6.1/T-6.2), operational evidence (gold-set expansion)
+- Current milestone: Post-Gate-V wave — M4 complete; M5 reporting (T-5.4 remaining → Gate D1); M6 prep done (T-6.1/T-6.2), T-6.3/T-6.4 next; operational evidence (gold-set expansion) pending
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
@@ -74,7 +74,14 @@ provider, no mandatory paid infrastructure.
 - [x] IC-2 (M3 acceptance) — **APPROVED by founder 2026-12-11 at `6074c65`** (deterministic rules, duplicate candidates, exception idempotency verified; PR #1 remains draft/unmerged)
 - [x] M3 (T-3.1…T-3.6) → IC-2 APPROVED at `6074c65` (Gate C follows M4)
 - [x] M4 vertical slice (T-4.1–T-4.5) — APPROVED at `7c679b4`
-- [ ] T-4.6–T-4.8 checklists/follow-ups — authorized post-Gate-V (T-4.6 owns migration 0026)
+- [x] T-4.6 Checklists (migration 0026) — `8877f02`
+- [x] T-4.7 Follow-ups (migration 0027) — `46d5d57`
+- [x] T-4.8 Checklist + follow-up UI — `f13a030`
+- [x] T-5.1 Dashboard summary API — `d98b0e8`
+- [x] T-5.3 Audit search API — `debe191`
+- [x] T-5.2 ROI + metric snapshots (migration 0028) — `e03aebe`
+- [x] T-6.1 Security suite (12/12 §12.4; found+fixed revoked-session bug) — `a591c0f`
+- [x] T-6.2 Chaos suite (§12.3 invariants) — `3c3fe1c`
 - [x] **Gate V** — **APPROVED by founder at `6a62d81`** (2026-12-11; adapter, claim fencing, timeout/cancellation lifecycle accepted; ledger = best-effort telemetry, gold-v1 = synthetic plumbing only; PR #1 remains draft/unmerged, approval is not merge authorization)
 - [ ] M5 (T-5.1…T-5.4) → **Gate D1**
 - [ ] M6 (T-6.1…T-6.6) → **Gate D2** (pilot-ready)
@@ -564,17 +571,17 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** Playwright full vertical slice e2e (spec §12.5) green.
 - **Phase:** E2E · **Deps:** T-4.4
 
-### T-4.6 — Checklists (FR-013) — ⏳ TODO
+### T-4.6 — Checklists (FR-013) — ✅ DONE (`8877f02`)
 - **Scope:** template + template item + client checklist + item status + evidence links; per-client/per-period instantiation; readiness computation.
 - **Accept:** missing mandatory item reported; waived requires reason + permission; readiness matches item states.
 - **Phase:** INTEGRATION · **Deps:** T-4.5
 
-### T-4.7 — Follow-ups (P1) — ⏳ TODO
+### T-4.7 — Follow-ups (P1) — ✅ DONE (`46d5d57`)
 - **Scope:** draft → approve → send → delivery → response → close; channel adapter (email stub); AI may draft text only, never amounts/dates; duplicate response cannot close twice.
 - **Accept:** unapproved follow-up cannot send; duplicate webhook no-op; close requires linkage to received document.
 - **Phase:** INTEGRATION · **Deps:** T-4.6
 
-### T-4.8 — Checklist + follow-up UI — ⏳ TODO
+### T-4.8 — Checklist + follow-up UI — ✅ DONE (`f13a030`)
 - **Scope:** period checklist screen, missing-item badges, follow-up history.
 - **Accept:** Playwright: mark item received → readiness updates.
 - **Phase:** E2E · **Deps:** T-4.7
@@ -583,17 +590,17 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M5 — Reporting, dashboard, audit search
 
-### T-5.1 — Dashboard summary API — ⏳ TODO
+### T-5.1 — Dashboard summary API — ✅ DONE (`d98b0e8`)
 - **Scope:** counts/aging for received, awaiting review, open exceptions, overdue tasks, client readiness, processing time; tenant-scoped aggregates with indexes.
 - **Accept:** numbers reconcile against fixture data; queries use indexes (EXPLAIN check).
 - **Phase:** INTEGRATION · **Deps:** T-4.5
 
-### T-5.2 — Metric snapshots + ROI — ⏳ TODO
+### T-5.2 — Metric snapshots + ROI — ✅ DONE (`e03aebe`)
 - **Scope:** `metric_snapshots`; baseline vs actual per §14 (processing time, exception rate, rework, throughput, SLA, cost/doc); ROI formulas as pure functions.
 - **Accept:** formula tests with worked examples; nil volume handled; hours ≠ cash savings enforced in output shape.
 - **Phase:** UNIT · **Deps:** T-5.1
 
-### T-5.3 — Audit search API — ⏳ TODO
+### T-5.3 — Audit search API — ✅ DONE (`debe191`)
 - **Scope:** filter by actor/action/resource/date, cursor pagination, permission-gated (limited roles).
 - **Accept:** bookkeeper 403; reverse-chronological stable ordering.
 - **Phase:** CONTRACT · **Deps:** T-0.7
@@ -607,12 +614,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 
 ## M6 — Pilot readiness
 
-### T-6.1 — Security test suite — ⏳ TODO
+### T-6.1 — Security test suite — ✅ DONE (`a591c0f`)
 - **Scope:** all 12 cases from §12.4 as automated tests (RLS, IDOR, privilege escalation, expired session, direct storage URL, SQLi, prompt injection, audit tamper, log leakage, cross-tenant search).
 - **Accept:** 12/12 green in CI; zero cross-tenant successes.
 - **Phase:** INTEGRATION · **Deps:** T-4.5
 
-### T-6.2 — Chaos / failure-path suite — ⏳ TODO
+### T-6.2 — Chaos / failure-path suite — ✅ DONE (`3c3fe1c`)
 - **Scope:** spec §12.3 cases: storage-up/DB-down, worker kill mid-extraction, duplicate queue delivery, OCR timeout, invalid JSON, rollback, export outage, duplicate email response.
 - **Accept:** each case asserts the documented invariant, no orphaned records.
 - **Phase:** INTEGRATION · **Deps:** T-4.4
