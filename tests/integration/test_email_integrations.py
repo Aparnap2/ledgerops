@@ -557,10 +557,15 @@ async def test_other_tenants_connection_cannot_ingest_into_this_tenant(
 ) -> None:
     api, _settings, _connection_id = gmail_api
 
-    # A second firm connection: same Gmail message id, different tenant.
+    # The same sender address exists in BOTH tenants: routing must follow the
+    # connection's tenant exclusively, never the sender alone.
     engine = create_engine(test_database_url)
     other_connection = str(uuid.uuid4())
     with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE clients SET email = 'billing@acme.example' WHERE id = :cid"),
+            {"cid": seeded_tenants["client_b"]},
+        )
         conn.execute(
             text(
                 "INSERT INTO integration_connections "
@@ -576,17 +581,31 @@ async def test_other_tenants_connection_cannot_ingest_into_this_tenant(
         )
     engine.dispose()
 
+    docs_a_before = _scalar(
+        test_database_url,
+        "SELECT count(*) FROM documents WHERE tenant_id = :t",
+        {"t": seeded_user["tenant"]},
+    )
+
     assert (await _notify(api, other_connection, "msg-1", "evt-other-tenant")).status_code == 202
     _relay(test_database_url)
 
-    # Sender billing@acme.example resolves only in the first tenant.
+    # Document landed in tenant B only; tenant A is untouched.
     assert (
         _scalar(
             test_database_url,
             "SELECT count(*) FROM documents WHERE tenant_id = :t",
             {"t": seeded_tenants["tenant_b"]},
         )
-        == 0
+        == 1
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == docs_a_before
     )
     assert (
         _scalar(
@@ -594,7 +613,18 @@ async def test_other_tenants_connection_cannot_ingest_into_this_tenant(
             "SELECT status FROM integration_events WHERE connection_id = :c",
             {"c": other_connection},
         )
-        == "FAILED"
+        == "COMPLETED"
+    )
+    # The claim itself is scoped to tenant B.
+    assert (
+        str(
+            _scalar(
+                test_database_url,
+                "SELECT tenant_id FROM integration_message_claims WHERE connection_id = :c",
+                {"c": other_connection},
+            )
+        )
+        == seeded_tenants["tenant_b"]
     )
 
 
@@ -650,10 +680,7 @@ async def test_same_receipt_two_simultaneous_executions_one_owner(
         results = [f.result(timeout=60) for f in futures]
 
     kinds = {tuple(sorted(r.keys())) for r in results}
-    assert ("documents", "processed") in kinds  # one execution ingested
-    assert (  # the other observed the completed claim as a duplicate
-        ("duplicate",) in kinds or ("documents", "processed") in kinds
-    )
+    assert kinds == {("documents", "processed"), ("duplicate",)}
     assert (
         _scalar(
             test_database_url,
@@ -787,9 +814,19 @@ async def test_crash_after_upload_before_claim_completion_recovers(
     real_finish = integration_tasks._finish_claim
     calls = {"n": 0}
 
+    observed_at_crash: dict[str, int] = {}
+
     def flaky_finish(*args: object, **kwargs: object) -> bool:
         calls["n"] += 1
         if calls["n"] == 1:
+            # The document upload committed before this finish attempt.
+            observed_at_crash["documents"] = int(
+                _scalar(
+                    test_database_url,
+                    "SELECT count(*) FROM documents WHERE tenant_id = :t",
+                    {"t": seeded_user["tenant"]},
+                )
+            )
             raise RuntimeError("crash after upload, before claim completion")
         return real_finish(*args, **kwargs)  # type: ignore[arg-type]
 
@@ -802,6 +839,7 @@ async def test_crash_after_upload_before_claim_completion_recovers(
 
     assert result["processed"] is True
     assert calls["n"] >= 2
+    assert observed_at_crash["documents"] == 1  # upload persisted pre-crash
     assert (
         _scalar(
             test_database_url,
