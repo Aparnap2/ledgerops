@@ -72,8 +72,10 @@ provider, no mandatory paid infrastructure.
 - [ ] T-2.5 Real AI adapter — DEFERRED to Gate V (founder decision)
 - [x] M2 founder checkpoint sign-off — **APPROVED by founder 2026-12-11 at `0dd9c6c`**
 - [x] IC-2 (M3 acceptance) — **APPROVED by founder 2026-12-11 at `6074c65`** (deterministic rules, duplicate candidates, exception idempotency verified; PR #1 remains draft/unmerged)
-- [ ] M3 (T-3.1…T-3.6) → **Gate C**
-- [ ] M4 (T-4.1…T-4.8) → **Gate V**, then **Gate E**
+- [x] M3 (T-3.1…T-3.6) → IC-2 APPROVED at `6074c65` (Gate C follows M4)
+- [x] M4 vertical slice (T-4.1–T-4.5) — APPROVED at `7c679b4`
+- [ ] T-4.6–T-4.8 checklists/follow-ups — behind Gate V
+- [ ] **Gate V** — real provider integration (T-2.5) ← NEXT
 - [ ] M5 (T-5.1…T-5.4) → **Gate D1**
 - [ ] M6 (T-6.1…T-6.6) → **Gate D2** (pilot-ready)
 
