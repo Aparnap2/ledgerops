@@ -517,12 +517,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** exact hash + invoice match flagged; credit note / revised invoice stays reviewable; no deletion path exists.
 - **Phase:** UNIT · **Deps:** T-3.2
 
-### T-3.4 — Exception lifecycle — 🔄 IN PROGRESS (delegated)
+### T-3.4 — Exception lifecycle — ✅ DONE
 - **Scope:** migration for `exceptions`; creation idempotent per (document, code, extraction version); state machine §6.3; resolution requires note; critical cannot be silently dismissed.
 - **Accept:** retry of same validation creates no duplicate OPEN exception; dismiss without note → 422; reopen emits audit.
 - **Phase:** INTEGRATION · **Deps:** T-3.3,T-0.7
 
-### T-3.5 — Exception + task API — ⏳ TODO
+### T-3.5 — Exception + task API — ⏳ TODO ← NEXT
 - **Scope:** list/detail/patch/resolve/reassign; task create/patch with §6.4 state machine; due dates; permission checks.
 - **Accept:** assignment restricted to tenant members; bookkeeper can resolve only assigned; cancelled task requires reason.
 - **Phase:** CONTRACT · **Deps:** T-3.4,T-0.6

@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from apps.worker.celery_app import app
 from backend.application.services.document_transitions import transition_document
+from backend.application.services.exceptions import run_validation
 from backend.domain.documents.classification import apply_classification
 from backend.domain.workflows.state_machine import DocumentStatus, TransitionContext
 from backend.infrastructure.ai.protocols import (
@@ -426,7 +427,52 @@ async def _classify_and_extract_async(
                 document_type=document_type.value,
                 confidence=str(output.confidence),
             )
-            return {"processed": True, "extraction_id": str(extraction_id)}
+            # T-3.4: deterministic validation in the same async flow. The
+            # document is VALIDATING (committed by _persist_extraction);
+            # a failure here takes the provider-failure path below --
+            # document FAILED, run FAILED, logged -- never a silent pass.
+            try:
+                async with factory() as session:
+                    await set_tenant_context(session, tenant_id)
+                    try:
+                        validation_result = await run_validation(
+                            session,
+                            tenant_id=tenant_id,
+                            document_id=document_id,
+                            extraction_id=extraction_id,
+                        )
+                    except BaseException:
+                        await session.rollback()
+                        raise
+            except Exception as exc:
+                await _transition_to_failed(factory, tenant_id=tenant_id, document_id=document_id)
+                logger.warning(
+                    "document.classify_extract.validation_failed",
+                    document_id=str(document_id),
+                    run_id=str(run_id),
+                    extraction_id=str(extraction_id),
+                    error_type=type(exc).__name__,
+                    error_message=str(exc)[:_MAX_ERROR_CHARS],
+                )
+                return {
+                    "failed": True,
+                    "error_type": type(exc).__name__,
+                    "error_message": str(exc)[:_MAX_ERROR_CHARS],
+                }
+            logger.info(
+                "document.classify_extract.validated",
+                document_id=str(document_id),
+                run_id=str(run_id),
+                extraction_id=str(extraction_id),
+                validation_passed=validation_result.passed,
+                issue_count=len(validation_result.issues),
+            )
+            return {
+                "processed": True,
+                "extraction_id": str(extraction_id),
+                "validation_passed": validation_result.passed,
+                "issue_count": len(validation_result.issues),
+            }
         except (ProviderOutputError, ValidationError) as exc:
             await _transition_to_failed(factory, tenant_id=tenant_id, document_id=document_id)
             logger.warning(
