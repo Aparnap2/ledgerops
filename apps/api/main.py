@@ -13,6 +13,7 @@ from apps.api.middleware.csrf import OriginGuardMiddleware
 from apps.api.middleware.request_context import RequestContextMiddleware
 from apps.api.routes.auth import router as auth_router
 from apps.api.routes.clients import router as clients_router
+from apps.api.routes.corrections import router as corrections_router
 from apps.api.routes.documents import router as documents_router
 from apps.api.routes.exceptions import router as exceptions_router
 from apps.api.routes.integrations import router as integrations_router
@@ -78,11 +79,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(content=body, media_type=content_type)
 
     app.include_router(clients_router)
+    app.include_router(corrections_router)
     app.include_router(documents_router)
     app.include_router(exceptions_router)
-    app.include_router(review_router)
     app.include_router(integrations_router)
     app.include_router(members_router)
+    app.include_router(review_router)
     app.include_router(tasks_router)
 
     @app.get("/health", tags=["ops"])

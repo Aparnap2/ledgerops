@@ -271,3 +271,50 @@ class Classification(UUIDPrimaryKeyMixin, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class DocumentCorrection(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "document_corrections"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_document_corrections_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            name="fv_document_corrections_tenant_document",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "extraction_id"],
+            ["extractions.tenant_id", "extractions.id"],
+            name="fv_document_corrections_tenant_extraction",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "field_name IN ('supplier_name', 'supplier_gstin', 'buyer_name', "
+            "'buyer_gstin', 'invoice_number', 'invoice_date', "
+            "'due_date', 'currency', 'taxable_value', 'cgst', "
+            "'sgst', 'igst', 'grand_total')",
+            name="ck_document_corrections_field_name",
+        ),
+        Index(
+            "idx_document_corrections_document_created",
+            "tenant_id",
+            "document_id",
+            "created_at",
+        ),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    extraction_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    field_name: Mapped[str] = mapped_column(Text, nullable=False)
+    before_value: Mapped[dict[str, Any] | str | None] = mapped_column(JSONB)
+    after_value: Mapped[dict[str, Any] | str] = mapped_column(JSONB, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
