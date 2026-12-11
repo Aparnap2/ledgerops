@@ -328,3 +328,89 @@ export function useExceptionActions(exceptionId: string) {
   });
   return { resolve, dismiss, reopen, assign, transition };
 }
+
+export type ReviewBundleOut = components["schemas"]["ReviewBundleOut"];
+
+export const reviewKeys = {
+  bundle: (id: string) => ["documents", "review-bundle", id] as const,
+};
+
+export function useReviewBundle(documentId: string) {
+  return useQuery({
+    queryKey: reviewKeys.bundle(documentId),
+    queryFn: () => api.request<ReviewBundleOut>(`/api/documents/${documentId}/review-bundle`),
+    enabled: documentId.length > 0,
+    retry: false,
+  });
+}
+
+export function useCreateCorrection(documentId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      extractionId: string;
+      fieldName: string;
+      value: unknown;
+      idempotencyKey: string;
+    }) =>
+      api.request<components["schemas"]["apps__api__schemas__corrections__CorrectionOut"]>(
+        `/api/documents/${documentId}/corrections`,
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": input.idempotencyKey },
+          body: JSON.stringify({
+            extraction_id: input.extractionId,
+            field_name: input.fieldName,
+            value: input.value,
+          }),
+        },
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: reviewKeys.bundle(documentId) });
+      await queryClient.invalidateQueries({ queryKey: documentKeys.detail(documentId) });
+      await queryClient.invalidateQueries({ queryKey: documentKeys.lists });
+    },
+  });
+}
+
+export function useCreateApproval(documentId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      decision: "APPROVE" | "REJECT" | "RETURN";
+      comments?: string;
+      expectedExtractionId: string;
+      idempotencyKey: string;
+    }) =>
+      api.request<components["schemas"]["ApprovalOut"]>(`/api/documents/${documentId}/approvals`, {
+        method: "POST",
+        headers: { "Idempotency-Key": input.idempotencyKey },
+        body: JSON.stringify({
+          decision: input.decision,
+          comments: input.comments ?? null,
+          expected_extraction_id: input.expectedExtractionId,
+        }),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: reviewKeys.bundle(documentId) });
+      await queryClient.invalidateQueries({ queryKey: documentKeys.detail(documentId) });
+      await queryClient.invalidateQueries({ queryKey: documentKeys.lists });
+    },
+  });
+}
+
+export function useCreateExport(documentId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { format: "CSV" | "JSON"; idempotencyKey: string }) =>
+      api.request<components["schemas"]["ExportOut"]>(`/api/documents/${documentId}/exports`, {
+        method: "POST",
+        headers: { "Idempotency-Key": input.idempotencyKey },
+        body: JSON.stringify({ format: input.format }),
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: reviewKeys.bundle(documentId) });
+      await queryClient.invalidateQueries({ queryKey: documentKeys.detail(documentId) });
+    },
+  });
+}

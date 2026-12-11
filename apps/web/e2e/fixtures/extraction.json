@@ -3,5 +3,15 @@
     "document_type": "PURCHASE_INVOICE",
     "confidence": "0.95",
     "extraction_json": "{\"supplier_name\": {\"value\": \"Acme Supplies Pvt Ltd\", \"page\": 1, \"confidence\": \"0.95\"}, \"invoice_number\": {\"value\": \"INV-E2E-1\", \"page\": 1, \"confidence\": \"0.98\"}, \"invoice_date\": {\"value\": \"2026-12-01\", \"page\": 1, \"confidence\": \"0.90\"}}"
+  },
+  "6aa71b80f591d872820015968841f52332efb2b2b08e57c4e8cbdfadbd5a245a": {
+    "document_type": "PURCHASE_INVOICE",
+    "confidence": "0.95",
+    "extraction_json": "{\"supplier_name\": {\"value\": \"Acme Supplies Pvt Ltd\", \"page\": 1, \"confidence\": \"0.95\"}, \"supplier_gstin\": {\"value\": \"27ABCDE1234F1Z0\", \"page\": 1, \"confidence\": \"0.90\"}, \"invoice_number\": {\"value\": \"INV-2001\", \"page\": 1, \"confidence\": \"0.98\"}, \"invoice_date\": {\"value\": \"2026-12-01\", \"page\": 1, \"confidence\": \"0.90\"}, \"taxable_value\": {\"value\": {\"amount\": \"100.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.90\"}, \"cgst\": {\"value\": {\"amount\": \"9.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.90\"}, \"sgst\": {\"value\": {\"amount\": \"9.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.90\"}, \"grand_total\": {\"value\": {\"amount\": \"118.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.95\"}, \"lines\": [{\"description\": \"Consulting services\", \"quantity\": \"1\", \"unit_price\": {\"amount\": \"100.00\", \"currency\": \"INR\"}, \"taxable_value\": {\"amount\": \"100.00\", \"currency\": \"INR\"}, \"tax_rate\": \"18\", \"tax_amount\": {\"amount\": \"18.00\", \"currency\": \"INR\"}, \"total_amount\": {\"amount\": \"100.00\", \"currency\": \"INR\"}}]}"
+  },
+  "b55ef0cc1eb37cbcdf636698d5c238b4e45b70bc323ddc9a63d7d980715852b6": {
+    "document_type": "PURCHASE_INVOICE",
+    "confidence": "0.95",
+    "extraction_json": "{\"supplier_name\": {\"value\": \"Acme Supplies Pvt Ltd\", \"page\": 1, \"confidence\": \"0.95\"}, \"supplier_gstin\": {\"value\": \"27ABCDE1234F1Z0\", \"page\": 1, \"confidence\": \"0.90\"}, \"invoice_number\": {\"value\": \"INV-2001\", \"page\": 1, \"confidence\": \"0.98\"}, \"invoice_date\": {\"value\": \"2026-12-01\", \"page\": 1, \"confidence\": \"0.90\"}, \"taxable_value\": {\"value\": {\"amount\": \"100.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.90\"}, \"cgst\": {\"value\": {\"amount\": \"9.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.90\"}, \"sgst\": {\"value\": {\"amount\": \"9.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.90\"}, \"grand_total\": {\"value\": {\"amount\": \"118.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.95\"}, \"lines\": [{\"description\": \"Consulting services\", \"quantity\": \"1\", \"unit_price\": {\"amount\": \"100.00\", \"currency\": \"INR\"}, \"taxable_value\": {\"amount\": \"100.00\", \"currency\": \"INR\"}, \"tax_rate\": \"18\", \"tax_amount\": {\"amount\": \"18.00\", \"currency\": \"INR\"}, \"total_amount\": {\"amount\": \"100.00\", \"currency\": \"INR\"}}]}"
   }
 }

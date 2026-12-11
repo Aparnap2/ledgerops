@@ -1332,6 +1332,8 @@ export interface components {
             exceptions: components["schemas"]["ExceptionOut"][];
             /** Corrections */
             corrections: components["schemas"]["apps__api__schemas__review__CorrectionOut"][];
+            /** Audit Trail */
+            audit_trail: components["schemas"]["AuditEntryOut"][];
             client: components["schemas"]["ClientSummaryOut"] | null;
             period: components["schemas"]["PeriodSummaryOut"] | null;
         };
@@ -2257,7 +2259,9 @@ export interface operations {
     };
     download_document_api_documents__document_id__download_get: {
         parameters: {
-            query?: never;
+            query?: {
+                inline?: boolean;
+            };
             header?: never;
             path: {
                 document_id: string;

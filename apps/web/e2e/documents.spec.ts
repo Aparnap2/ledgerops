@@ -61,8 +61,9 @@ test.describe("M0 document inbox", () => {
 
     await row.click();
     await expect(page.getByRole("heading", { name: "e2e-bill.pdf", exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Versions", exact: true })).toBeVisible();
-    await expect(page.getByText("v1")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Extracted fields", exact: true }),
+    ).toBeVisible();
   });
 
   test("unsupported file type shows an inline validation error", async ({ page }) => {
