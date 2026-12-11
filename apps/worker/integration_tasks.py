@@ -378,8 +378,8 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
         receipt = (
             conn.execute(
                 text(
-                    "SELECT status, tenant_id, connection_id, document_ids "
-                    "FROM integration_events WHERE id = :id"
+                    "SELECT status, tenant_id, connection_id, provider_message_id, "
+                    "document_ids FROM integration_events WHERE id = :id"
                 ),
                 {"id": str(receipt_id)},
             )
@@ -401,6 +401,14 @@ def _process_one(engine: Engine, settings: Settings, event: dict[str, Any]) -> d
             .mappings()
             .one()
         )
+    if receipt["provider_message_id"] != provider_message_id:
+        logger.error(
+            "integration.receipt_message_mismatch",
+            receipt_id=str(receipt_id),
+            receipt_message_id=receipt["provider_message_id"],
+            payload_message_id=provider_message_id,
+        )
+        return {"mismatch": True}
     if str(receipt["connection_id"]) != str(connection_id) or str(receipt["tenant_id"]) != str(
         connection["tenant_id"]
     ):

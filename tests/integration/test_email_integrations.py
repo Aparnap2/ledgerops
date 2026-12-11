@@ -998,8 +998,10 @@ async def test_takeover_during_ingest_fences_stale_worker(
         result_a = future_a.result(timeout=60)
         result_b = future_b.result(timeout=60)
 
-    # Exactly one ingestion; the stale execution reports stale, never processed.
-    assert result_a == {"stale": True} or result_b == {"stale": True}
+    # Exactly one ingestion: A (pre-takeover owner) is fenced stale,
+    # B (successor) completes successfully. Both-stale or both-processed fails.
+    assert result_a == {"stale": True}
+    assert result_b == {"processed": True, "documents": 1}
     assert (
         _scalar(
             test_database_url,
@@ -1016,6 +1018,36 @@ async def test_takeover_during_ingest_fences_stale_worker(
         )
         == 2
     )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT status FROM integration_message_claims WHERE connection_id = :c",
+            {"c": connection_id},
+        )
+        == "COMPLETED"
+    )
+    # Attachment ledger: exactly one row, COMPLETED, linked to the one document.
+    engine = create_engine(test_database_url)
+    with engine.connect() as conn:
+        att = conn.execute(
+            text(
+                "SELECT status, document_id FROM integration_attachment_ingestions "
+                "WHERE connection_id = :c"
+            ),
+            {"c": connection_id},
+        ).one()
+        doc_id = conn.execute(
+            text("SELECT id FROM documents WHERE tenant_id = :t"),
+            {"t": seeded_user["tenant"]},
+        ).scalar_one()
+    engine.dispose()
+    assert att.status == "COMPLETED"
+    assert str(att.document_id) == str(doc_id)
+    # Both receipts converge to COMPLETED with the same document id.
+    final_receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    assert len(final_receipts) == 2
+    assert {r["status"] for r in final_receipts} == {"COMPLETED"}
+    assert all(list(r["document_ids"]) == [str(doc_id)] for r in final_receipts)  # type: ignore[arg-type]
 
 
 async def test_completed_claim_cannot_be_resurrected_by_takeover(
@@ -1140,4 +1172,39 @@ async def test_unresolved_then_client_created_ingests_on_redelivery(
             {"t": seeded_user["tenant"]},
         )
         == 1
+    )
+
+
+async def test_receipt_message_mismatch_is_rejected_before_fetch(
+    gmail_api: tuple[AsyncClient, Settings, str],
+    seeded_user: dict[str, str],
+    test_database_url: URL,
+    eager: None,
+) -> None:
+    from apps.worker.integration_tasks import process_message
+
+    api, _settings, connection_id = gmail_api
+    assert (await _notify(api, connection_id, "msg-1", "evt-mismatch")).status_code == 202
+
+    receipts = _receipts_for(test_database_url, connection_id, "msg-1")
+    tampered = _event_for(receipts[0], connection_id, "msg-unknown")
+
+    result = process_message.apply(args=[tampered]).get(timeout=30)
+
+    assert result == {"mismatch": True}
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM documents WHERE tenant_id = :t",
+            {"t": seeded_user["tenant"]},
+        )
+        == 0
+    )
+    assert (
+        _scalar(
+            test_database_url,
+            "SELECT count(*) FROM integration_message_claims WHERE connection_id = :c",
+            {"c": connection_id},
+        )
+        == 0
     )
