@@ -5,6 +5,7 @@ SHA-256 manifest the runbook's cross-cluster procedure verifies against.
 """
 
 import os
+import shutil
 import subprocess
 import uuid
 from pathlib import Path
@@ -36,6 +37,34 @@ def test_drill_script_has_no_missing_count_fallback() -> None:
     assert "sha256sum -c" in source
 
 
+def _compose_postgres_available() -> bool:
+    """The drill script execs into the compose `postgres` service. CI's
+     integration job uses a GitHub service container on the same host port
+     instead, so there the functional drill cannot run (the static
+     hard-fail assertions above still run). Locally and in staging compose
+    Postgres it executes for real."""
+    docker_bin = shutil.which("docker")
+    if docker_bin is None:
+        return False
+    try:
+        result = subprocess.run(  # noqa: S603 - fixed argv, trusted local docker CLI
+            [docker_bin, "compose", "exec", "-T", "postgres", "pg_isready"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+@pytest.mark.skipif(
+    not _compose_postgres_available(),
+    reason="drill requires the compose postgres service (local/staging); "
+    "CI uses a service-container Postgres on the same port",
+)
 def test_drill_fails_hard_when_required_table_missing(
     test_database_url: URL, tmp_path: Path
 ) -> None:
