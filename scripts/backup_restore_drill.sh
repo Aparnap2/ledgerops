@@ -48,6 +48,19 @@ else
 fi
 (cd "$BACKUP_DIR" && sha256sum files.tar.gz > files.tar.gz.sha256)
 
+# Test seam (regression tests only): corrupt an artifact AFTER its
+# checksum was recorded, simulating bit-rot between backup and restore.
+case "${BACKUP_DRILL_CORRUPT_ARTIFACT:-}" in
+  db) printf 'x' >> "$BACKUP_DIR/db.dump" ;;
+  files) printf 'x' >> "$BACKUP_DIR/files.tar.gz" ;;
+esac
+
+echo "== verify: archive checksums (before any restore use)"
+(cd "$BACKUP_DIR" && sha256sum -c db.dump.sha256 --quiet) \
+  || { echo "FAIL: db.dump checksum mismatch" >&2; exit 1; }
+(cd "$BACKUP_DIR" && sha256sum -c files.tar.gz.sha256 --quiet) \
+  || { echo "FAIL: files.tar.gz checksum mismatch" >&2; exit 1; }
+
 TABLES="tenants users memberships auth_sessions auth_refresh_tokens clients accounting_periods documents document_versions processing_runs classifications extractions document_corrections validation_runs exceptions approvals exports audit_events tasks checklist_templates checklist_template_items client_checklists checklist_items checklist_evidence follow_ups follow_up_events metric_snapshots provider_calls dead_letter_tasks outbox_events processed_events idempotency_keys integration_connections integration_events integration_message_claims integration_attachment_ingestions"
 counts() {
   local db="$1"

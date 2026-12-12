@@ -94,3 +94,45 @@ def test_drill_fails_hard_when_required_table_missing(
     finally:
         _exec_autocommit(test_database_url, f"DROP DATABASE IF EXISTS {empty_db} WITH (FORCE)")
         _exec_autocommit(test_database_url, f"DROP DATABASE IF EXISTS {drill_db} WITH (FORCE)")
+
+
+@pytest.mark.parametrize("artifact", ["db", "files"])
+@pytest.mark.skipif(
+    not _compose_postgres_available(),
+    reason="drill requires the compose postgres service (local/staging); "
+    "CI uses a service-container Postgres on the same port",
+)
+def test_drill_rejects_corrupted_artifact_before_restore(
+    artifact: str, test_database_url: URL, tmp_path: Path
+) -> None:
+    """Bit-rot in either archive after checksum recording must fail the
+    drill at checksum verification -- before counts, restore, or any use
+    of the corrupted artifact."""
+    suffix = uuid.uuid4().hex[:8]
+    drill_db = f"ledgerops_drill_corrupt_{suffix}"
+    env = {
+        **os.environ,
+        "BACKUP_SOURCE_DB": str(test_database_url.database),
+        "BACKUP_DRILL_DB": drill_db,
+        "BACKUP_DRILL_CORRUPT_ARTIFACT": artifact,
+    }
+    try:
+        result = subprocess.run(  # noqa: S603 - trusted in-repo drill script, fixed argv
+            ["/bin/bash", str(SCRIPT), str(tmp_path / f"corrupt-{artifact}-{suffix}")],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode != 0, output
+        assert "checksum mismatch" in output
+        assert "== restore:" not in output
+        expected = (
+            "db.dump checksum mismatch" if artifact == "db" else "files.tar.gz checksum mismatch"
+        )
+        assert expected in output
+    finally:
+        _exec_autocommit(test_database_url, f"DROP DATABASE IF EXISTS {drill_db} WITH (FORCE)")
