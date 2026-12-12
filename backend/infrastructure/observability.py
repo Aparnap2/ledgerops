@@ -10,13 +10,41 @@ Vendor-neutral foundation (Stage 1, T-0.11):
   in production (Stage 2, T-6.3).
 * Celery tasks propagate W3C trace-context through task headers:
   producers call :func:`inject_headers`, the worker base task extracts it.
+* Ops gauges (T-6.3): ``ledgerops_dlq_depth``,
+  ``ledgerops_processing_runs_queued`` and
+  ``ledgerops_processing_runs_running`` are refreshed from the database by
+  :func:`refresh_ops_metrics`. ``MetricsMiddleware`` invokes that refresh
+  (best-effort) before passing a ``/metrics`` scrape through, so no
+  endpoint change in ``apps/api/main.py`` is needed. Counts must run on
+  the owner (RLS-bypassing) engine — the default source is
+  ``Settings.database_url_sync`` (as recorded by :func:`setup_metrics`) —
+  because an app-role connection without tenant context would see zero
+  rows under RLS. The DLQ gauge is additionally incremented by the worker
+  failure handler when a task is dead-lettered.
+* ``ledgerops_provider_cost_usd_total`` is a best-effort counter fed (via
+  :func:`record_provider_cost_usd`) from the provider-call ledger path in
+  the processing worker; a metrics failure never masks the ledger write.
+* Processing kill switch (T-6.3): ``Settings.processing_paused``
+  (env ``PROCESSING_PAUSED``) makes ``classify_and_extract`` ack with
+  ``{"paused": True}`` before claiming its run, leaving the run QUEUED.
+* Log retention: ``Settings.log_retention_days`` (default 30) documents
+  the intended retention window for application logs. This module does
+  not enforce it — enforcement belongs to the platform log
+  collector/rotation policy (an ops concern), so no retention code runs
+  in-process.
+* Error tracking: :func:`report_error` is the extension point for an
+  external tracker (e.g. Sentry). It is currently a log-only no-op hook
+  and must never raise into its callers (the DLQ path calls it after a
+  dead-letter write).
 """
 
 from __future__ import annotations
 
+import math
 import time
-from collections.abc import Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -40,6 +68,9 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.infrastructure.config import Settings
@@ -69,6 +100,26 @@ DB_POOL_SIZE = Gauge("ledgerops_db_pool_size", "Database connection pool size")
 DB_POOL_CHECKED_OUT = Gauge(
     "ledgerops_db_pool_checked_out", "Database connections currently checked out"
 )
+# Ops gauges (T-6.3). Refreshed from the database on /metrics scrape via
+# refresh_ops_metrics() (wired through MetricsMiddleware); the DLQ gauge is
+# also incremented by the Celery failure handler on a dead-letter write.
+DLQ_DEPTH = Gauge("ledgerops_dlq_depth", "Dead-letter task rows awaiting replay")
+PROCESSING_RUNS_QUEUED = Gauge(
+    "ledgerops_processing_runs_queued", "Processing runs in QUEUED status"
+)
+PROCESSING_RUNS_RUNNING = Gauge(
+    "ledgerops_processing_runs_running", "Processing runs in RUNNING status"
+)
+PROVIDER_COST_USD_TOTAL = Counter(
+    "ledgerops_provider_cost_usd_total", "Cumulative provider spend in USD (ledger-fed)"
+)
+
+_ops_counts: dict[str, float] = {
+    "dlq_depth": 0.0,
+    "processing_runs_queued": 0.0,
+    "processing_runs_running": 0.0,
+}
+_ops_metrics_database_url: str | None = None
 
 
 def _pool_value(method: str) -> float:
@@ -94,11 +145,156 @@ DB_POOL_CHECKED_OUT.set_function(lambda: _pool_value("checkedout"))
 
 def setup_metrics(settings: Settings) -> None:
     """Record build info. Safe to call on every app creation."""
+    global _ops_metrics_database_url
+    _ops_metrics_database_url = settings.database_url_sync
     BUILD_INFO.labels(
         service=settings.service_name,
         environment=settings.environment,
         version=settings.service_version,
     ).set(1)
+
+
+def increment_dlq_depth(amount: float = 1.0) -> None:
+    """Best-effort DLQ gauge increment (worker dead-letter path).
+
+    Never raises: a metrics failure must not mask the original task
+    failure or break acknowledgement handling.
+    """
+    try:
+        DLQ_DEPTH.inc(amount)
+        _ops_counts["dlq_depth"] = _ops_counts.get("dlq_depth", 0.0) + amount
+    except Exception:
+        logger.warning("observability.dlq_depth_inc_failed", exc_info=True)
+
+
+def record_provider_cost_usd(cost_usd: object) -> None:
+    """Best-effort provider-spend counter increment. Never raises.
+
+    Accepts the ledger's cost representations (``Decimal``/``int``/
+    ``float``/numeric ``str``); ``None``, non-numeric, non-finite and
+    non-positive values are ignored (the ledger row is unaffected).
+    """
+    try:
+        if cost_usd is None or isinstance(cost_usd, bool):
+            return
+        if isinstance(cost_usd, (int, float, Decimal)):
+            amount = float(cost_usd)
+        elif isinstance(cost_usd, str):
+            amount = float(cost_usd.strip())
+        else:
+            return
+        if not math.isfinite(amount) or amount <= 0:
+            return
+        PROVIDER_COST_USD_TOTAL.inc(amount)
+    except Exception:
+        logger.warning("observability.provider_cost_inc_failed", exc_info=True)
+
+
+def report_error(exc: BaseException | None = None, *, context: str | None = None) -> None:
+    """Error-tracking extension point. Currently a log-only no-op.
+
+    Wire an external tracker (e.g. Sentry) here: no SDK is bundled and
+    nothing is sent anywhere today. The DLQ path in the worker failure
+    handler already calls this after a dead-letter attempt. This hook
+    must never raise into its callers.
+    """
+    # The hook itself must never mask the call path.
+    with suppress(Exception):
+        logger.warning(
+            "observability.report_error",
+            error_type=type(exc).__name__ if exc is not None else None,
+            context=context,
+            exc_info=exc is not None,
+        )
+
+
+OpsMetricsSource = Engine | Connection | Session | Callable[[], Any] | str | None
+
+
+def _ops_engine_for_url(url: str) -> Engine:
+    if url.startswith("postgresql"):
+        return create_engine(url, connect_args={"connect_timeout": 2})
+    return create_engine(url)
+
+
+@contextmanager
+def _ops_execution(source: object) -> Iterator[Any]:
+    if source is None or isinstance(source, str):
+        if source is None and _ops_metrics_database_url is None:
+            from backend.infrastructure.config import get_settings
+
+            url = get_settings().database_url_sync
+        else:
+            url = source or _ops_metrics_database_url or ""
+        engine = _ops_engine_for_url(url)
+        try:
+            with engine.connect() as conn:
+                yield conn
+        finally:
+            engine.dispose()
+    elif isinstance(source, Engine):
+        with source.connect() as conn:
+            yield conn
+    elif isinstance(source, (Connection, Session)):
+        yield source
+    elif callable(source):
+        produced = source()
+        if isinstance(produced, Engine):
+            with produced.connect() as conn:
+                yield conn
+        elif isinstance(produced, (Connection, Session)):
+            try:
+                yield produced
+            finally:
+                if isinstance(produced, Session):
+                    with suppress(Exception):
+                        produced.close()
+        elif hasattr(produced, "execute"):
+            yield produced
+        else:
+            raise TypeError(f"unsupported ops metrics source: {type(produced).__name__}")
+    else:
+        raise TypeError(f"unsupported ops metrics source: {type(source).__name__}")
+
+
+def refresh_ops_metrics(engine_or_session_factory: OpsMetricsSource = None) -> dict[str, float]:
+    """Refresh DLQ/queue gauges from the database. Best-effort, never raises.
+
+    ``engine_or_session_factory`` may be a synchronous SQLAlchemy
+    ``Engine``, a ``Connection``/``Session``, a zero-argument factory
+    returning one of those (e.g. a ``sessionmaker``), a sync database
+    URL string, or ``None`` (the owner engine from
+    ``Settings.database_url_sync``, overridable via :func:`setup_metrics`).
+    Use an owner/RLS-bypassing connection: tenant-scoped connections
+    without context would count zero rows.
+
+    On any failure the gauges keep their last known values and a copy of
+    those counts is returned.
+    """
+    try:
+        with _ops_execution(engine_or_session_factory) as conn:
+            dlq_depth = conn.execute(text("SELECT count(*) FROM dead_letter_tasks")).scalar_one()
+            queued = conn.execute(
+                text("SELECT count(*) FROM processing_runs WHERE status = 'QUEUED'")
+            ).scalar_one()
+            running = conn.execute(
+                text("SELECT count(*) FROM processing_runs WHERE status = 'RUNNING'")
+            ).scalar_one()
+            if isinstance(conn, Session):
+                conn.rollback()
+    except Exception:
+        logger.warning("observability.ops_metrics_refresh_failed", exc_info=True)
+        return dict(_ops_counts)
+    counts = {
+        "dlq_depth": float(dlq_depth),
+        "processing_runs_queued": float(queued),
+        "processing_runs_running": float(running),
+    }
+    DLQ_DEPTH.set(counts["dlq_depth"])
+    PROCESSING_RUNS_QUEUED.set(counts["processing_runs_queued"])
+    PROCESSING_RUNS_RUNNING.set(counts["processing_runs_running"])
+    _ops_counts.update(counts)
+    return dict(counts)
 
 
 class MetricsMiddleware:
@@ -111,7 +307,15 @@ class MetricsMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("path") == "/metrics":
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        if scope.get("path") == "/metrics":
+            # Refresh DB-backed ops gauges on scrape (T-6.3). Best-effort:
+            # refresh_ops_metrics never raises, so a DB hiccup cannot break
+            # the scrape itself. This seam is why apps/api/main.py needs
+            # no change for the gauges to stay current.
+            refresh_ops_metrics()
             await self.app(scope, receive, send)
             return
 

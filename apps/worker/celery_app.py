@@ -34,7 +34,9 @@ from backend.infrastructure.logging import configure_logging
 from backend.infrastructure.observability import (
     extract_context,
     get_tracer,
+    increment_dlq_depth,
     inject_headers,
+    report_error,
     setup_tracing,
 )
 
@@ -236,7 +238,7 @@ def _on_task_failure(
     trace_id: str | None = None
     if task_id and task_id in _active_spans:
         trace_id = format(_active_spans[task_id][0].get_span_context().trace_id, "032x")
-    record_dead_letter(
+    written = record_dead_letter(
         tenant_id=str(tenant_id) if tenant_id is not None else None,
         task_name=str(getattr(task, "name", "unknown")),
         celery_task_id=str(task_id or ""),
@@ -248,6 +250,18 @@ def _on_task_failure(
         exception=exception,
         attempts=retries + 1,
     )
+    # Ops hooks (T-6.3): count the dead-lettered task and notify the
+    # error-tracking extension point. Both are best-effort and must never
+    # mask the original failure path.
+    if written:
+        try:
+            increment_dlq_depth()
+        except Exception:  # metrics are best-effort by design
+            logger.warning("celery.dlq_depth_inc_failed", exc_info=True)
+    try:
+        report_error(exception, context="dlq")
+    except Exception:  # the hook documents never-raise; belt and braces
+        logger.warning("celery.dlq_report_error_failed", exc_info=True)
 
 
 @task_retry.connect(weak=False)

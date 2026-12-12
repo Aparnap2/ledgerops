@@ -68,6 +68,7 @@ from backend.infrastructure.ai.protocols import (
 from backend.infrastructure.config import Settings, get_settings
 from backend.infrastructure.database.session import set_tenant_context
 from backend.infrastructure.errors import AppError
+from backend.infrastructure.observability import record_provider_cost_usd
 from backend.infrastructure.storage import create_storage
 from backend.infrastructure.storage.base import StorageBackend
 
@@ -489,7 +490,7 @@ def _record_provider_calls(
                         "schema": entry.get("schema_version") or None,
                         "tokens_in": entry.get("tokens_in"),
                         "tokens_out": entry.get("tokens_out"),
-                        "cost_usd": cost,
+                        "cost_usd": str(cost) if isinstance(cost, Decimal) else cost,
                         "latency_ms": entry.get("latency_ms"),
                         "attempts": int(attempts) if attempts else 1,
                         "claim_generation": handle.generation if handle is not None else 0,
@@ -500,6 +501,18 @@ def _record_provider_calls(
                             else None
                         ),
                     },
+                )
+        # Ops counter (T-6.3): feed provider spend to Prometheus only after
+        # the ledger transaction committed. Best-effort per entry -- the
+        # metric inc itself can never mask the ledger/flow outcome.
+        for entry in stats:
+            try:
+                record_provider_cost_usd(entry.get("cost_usd"))
+            except Exception:  # metric inc is best-effort by design
+                logger.warning(
+                    "document.provider_cost_metric_failed",
+                    run_id=run_id,
+                    exc_info=True,
                 )
     except Exception:  # ledger is best-effort by design
         logger.warning(
@@ -1286,6 +1299,17 @@ def classify_and_extract(
     heartbeat_stop = threading.Event()
     heartbeat_thread: threading.Thread | None = None
     try:
+        # Ops kill switch (T-6.3): checked BEFORE claiming the run, so a
+        # paused delivery claims nothing and loses nothing -- the run
+        # stays QUEUED and proceeds on redelivery once unpaused. Only
+        # this processing task is gated; uploads/intake are unaffected.
+        if settings.processing_paused:
+            logger.warning(
+                "document.classify_extract.processing_paused",
+                document_id=document_id,
+                run_id=run_id,
+            )
+            return {"paused": True}
         started = _mark_run_running(engine, document_id=document_id, run_id=run_id, retries=retries)
         if isinstance(started, dict):
             return started

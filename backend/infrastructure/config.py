@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     service_version: str = "0.1.0"
     otel_traces_exporter: str = "none"  # none | console | otlp
     otel_exporter_otlp_endpoint: str | None = None
+    # Ops kill switch (T-6.3, env PROCESSING_PAUSED): when true the
+    # classify/extract worker task acks without claiming the run, so runs
+    # stay QUEUED and resume on redelivery after the pause is lifted.
+    # Uploads/intake are unaffected.
+    processing_paused: bool = False
+    # Retention window for application logs (days). Documented ops setting
+    # only -- enforcement is the platform log collector/rotation policy,
+    # not application code (see observability module docstring, T-6.3).
+    log_retention_days: int = 30
 
     web_origin: str = "http://localhost:3000"
     cookie_secure: bool = False
