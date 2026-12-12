@@ -1,0 +1,67 @@
+"""Backup drill hardening (Gate D2 remediation): a missing required table
+must hard-fail the drill -- never degrade to a comparable "MISSING" count
+that passes when both sides lack the table. Also pins the per-file
+SHA-256 manifest the runbook's cross-cluster procedure verifies against.
+"""
+
+import os
+import subprocess
+import uuid
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import URL
+
+pytestmark = pytest.mark.integration
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = REPO_ROOT / "scripts" / "backup_restore_drill.sh"
+
+
+def _exec_autocommit(database_url: URL, sql: str) -> None:
+    engine = create_engine(database_url, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            conn.execute(text(sql))
+    finally:
+        engine.dispose()
+
+
+def test_drill_script_has_no_missing_count_fallback() -> None:
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert '|| echo "$t MISSING"' not in source
+    assert "cannot count required table" in source
+    assert "storage.sha256" in source
+    assert "sha256sum -c" in source
+
+
+def test_drill_fails_hard_when_required_table_missing(
+    test_database_url: URL, tmp_path: Path
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    empty_db = f"ledgerops_drill_empty_{suffix}"
+    drill_db = f"ledgerops_drill_target_{suffix}"
+    _exec_autocommit(test_database_url, f"CREATE DATABASE {empty_db}")
+    try:
+        env = {
+            **os.environ,
+            "BACKUP_SOURCE_DB": empty_db,
+            "BACKUP_DRILL_DB": drill_db,
+        }
+        result = subprocess.run(  # noqa: S603 - trusted in-repo drill script, fixed argv
+            ["/bin/bash", str(SCRIPT), str(tmp_path / f"drill-missing-{suffix}")],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode != 0, output
+        assert "FAIL" in output
+        assert "tenants" in output  # first required table that is missing
+    finally:
+        _exec_autocommit(test_database_url, f"DROP DATABASE IF EXISTS {empty_db} WITH (FORCE)")
+        _exec_autocommit(test_database_url, f"DROP DATABASE IF EXISTS {drill_db} WITH (FORCE)")

@@ -12,7 +12,9 @@ protect)._
 - `db.dump` — `pg_dump -Fc` of the source database + SHA-256 manifest.
 - `files.tar.gz` — local storage tree (`.data/storage` by default; in
   staging this is the object-store volume — back the volume up by the
-  same tarball method or replicate the bucket) + listing + SHA-256.
+  same tarball method or replicate the bucket) + listing.
+- `storage.sha256` — per-file SHA-256 manifest (paths relative to the
+  storage root), the verification artifact for cross-cluster restores.
 
 Scheduling (production/staging): run nightly off-peak, ship both
 artifacts off-host, retain ≥14 daily + ≥4 weekly. The dump is taken
@@ -33,15 +35,18 @@ Env overrides: `BACKUP_SOURCE_DB`, `BACKUP_DRILL_DB`, `STORAGE_DIR`,
 ```
 
 The drill restores into a fresh database, diffs row counts for 36 core
-tables against the source, compares the document `(id, sha256)`
+tables against the source, compares the document `(id, sha256)` MD5
 aggregate, and byte-compares every storage file. It exits nonzero on
 any mismatch and drops the drill database afterwards. **A backup that
 has never passed this drill is not a backup.** Run it after every
 backup-tooling or schema change, and at least monthly in production.
 
-Verified 2026-12-12: PASS against `ledgerops` (91 storage files,
-36 tables) and against `ledgerops_test` (2 documents/extractions,
-document aggregate md5 matched).
+Verified 2026-12-12 (twice, incl. after the Gate D2 hardening): PASS
+against `ledgerops` (91 storage files byte-identical to the per-file
+manifest, 36-table row-count diff empty) and against `ledgerops_test`
+(2 documents/extractions; the document `(id, sha256)` MD5 aggregate —
+an MD5 digest over concatenated id+sha256 pairs, not a SHA-256
+aggregate — matched).
 
 ### 2.2 Cross-cluster / disaster restore
 
@@ -54,7 +59,10 @@ Roles are cluster-global and are **not** in the dump:
 3. `createdb`, then `pg_restore --no-owner --no-privileges` as in the
    drill script.
 4. Restore storage files into the storage root; verify per-file
-   SHA-256 against the manifest (`sha256sum -c`).
+   SHA-256 against the manifest from inside the restored storage root:
+   `(cd <storage-root> && sha256sum -c <backup-dir>/storage.sha256)`
+   must pass with no FAILED lines, and the extracted file list must
+   equal the manifest path list (the drill diffs both).
 5. `uv run alembic current` must equal the dump's migration head;
    `uv run alembic check` must be clean before serving traffic.
 6. Start Redis (queues/DLQ state is reconstructible: outbox relay +
