@@ -37,11 +37,12 @@ Semantics, frozen against the domain models:
 
 import math
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from backend.domain.documents.models import DOCUMENT_STATUSES
 
@@ -108,13 +109,34 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+# Both call shapes execute the same text() statements; AsyncConnection is
+# used by snapshot creation to run every query inside one REPEATABLE READ
+# transaction (see snapshots._get_summary_repeatable_read).
+SummarySession = AsyncSession | AsyncConnection
+
+
 async def get_dashboard_summary(
-    session: AsyncSession,
+    session: SummarySession,
     *,
     tenant_id: uuid.UUID,
     now: datetime | None = None,
+    query_hook: Callable[[int], Awaitable[None]] | None = None,
 ) -> DashboardSummary:
-    """Assemble the tenant dashboard summary as of ``now`` (default: now)."""
+    """Assemble the tenant dashboard summary as of ``now`` (default: now).
+
+    ``query_hook`` (test seam only) is awaited with the 0-based query index
+    after each aggregation, letting concurrency tests interleave a writer
+    transaction between queries. Production callers leave it None.
+    """
+    _query_index = 0
+
+    async def _after_query() -> None:
+        nonlocal _query_index
+        index = _query_index
+        _query_index += 1
+        if query_hook is not None:
+            await query_hook(index)
+
     generated_at = _as_utc(now) if now is not None else datetime.now(UTC)
     tenant_param = str(tenant_id)
 
@@ -132,6 +154,7 @@ async def get_dashboard_summary(
         .mappings()
         .all()
     )
+    await _after_query()
     for row in status_rows:
         status = str(row["status"])
         if status in by_status:
@@ -153,6 +176,7 @@ async def get_dashboard_summary(
         .mappings()
         .all()
     )
+    await _after_query()
     for row in severity_rows:
         severity = str(row["severity"])
         if severity in by_severity:
@@ -173,6 +197,7 @@ async def get_dashboard_summary(
         .mappings()
         .one()
     )
+    await _after_query()
     overdue_tasks = int(overdue_row["n"])
 
     readiness_rows = (
@@ -200,6 +225,7 @@ async def get_dashboard_summary(
         .mappings()
         .all()
     )
+    await _after_query()
     client_readiness: list[ClientReadiness] = []
     for row in readiness_rows:
         total = int(row["mandatory_total"])
@@ -230,6 +256,7 @@ async def get_dashboard_summary(
         .mappings()
         .one()
     )
+    await _after_query()
     runs_succeeded = int(processing_row["n"])
     avg_seconds_raw = processing_row["avg_seconds"]
     avg_seconds: float | None = float(avg_seconds_raw) if avg_seconds_raw is not None else None
@@ -256,6 +283,7 @@ async def get_dashboard_summary(
             .mappings()
             .first()
         )
+        await _after_query()
         if p95_row is not None:
             p95_seconds = float(p95_row["duration_seconds"])
 

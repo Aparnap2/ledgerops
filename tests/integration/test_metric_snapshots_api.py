@@ -261,3 +261,106 @@ async def test_snapshots_unauthenticated_is_401(api_client: AsyncClient) -> None
     response = await api_client.get("/api/metrics/snapshots")
     assert response.status_code == 401, response.text
     assert response.json()["error"]["code"] == "UNAUTHENTICATED"
+
+
+async def test_snapshot_read_is_repeatable_read_consistent(
+    firm: dict[str, Any], test_database_url: URL
+) -> None:
+    """D1 follow-up: a writer committing between dashboard queries must not
+    leak into a snapshot read. The hook pauses the REPEATABLE READ summary
+    after the documents query; a second document + overdue task commit;
+    the frozen summary must still show the pre-write state on every query,
+    while a fresh READ COMMITTED summary shows the post-write state."""
+    import asyncio
+    import hashlib
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from tests.support import app_async_url
+
+    from backend.application.metrics.dashboard import get_dashboard_summary
+    from backend.application.metrics.snapshots import _get_summary_repeatable_read
+    from backend.infrastructure.database.session import set_tenant_context
+
+    tenant_id = uuid.UUID(firm["tenant"])
+    client_id = firm["client"]
+
+    def _insert_document(status: str) -> str:
+        document_id = str(uuid.uuid4())
+        sha = hashlib.sha256(f"rr-{document_id}".encode()).hexdigest()
+        _owner_execute(
+            test_database_url,
+            "INSERT INTO documents "
+            "(id, tenant_id, client_id, status, original_filename, mime_type, "
+            " storage_key, sha256, file_size_bytes) "
+            "VALUES (:id, :t, :c, :status, 'bill.pdf', 'application/pdf', :key, :sha, 10)",
+            {
+                "id": document_id,
+                "t": str(tenant_id),
+                "c": client_id,
+                "status": status,
+                "key": f"{tenant_id}/documents/{sha}",
+                "sha": sha,
+            },
+        )
+        return document_id
+
+    def _insert_overdue_task() -> str:
+        task_id = str(uuid.uuid4())
+        _owner_execute(
+            test_database_url,
+            "INSERT INTO tasks (id, tenant_id, title, status, due_at) "
+            "VALUES (:id, :t, 'rr-task', 'TODO', now() - interval '1 day')",
+            {"id": task_id, "t": str(tenant_id)},
+        )
+        return task_id
+
+    _insert_document("RECEIVED")
+    _insert_overdue_task()
+    try:
+        paused = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _hook(index: int) -> None:
+            if index == 0:
+                paused.set()
+                await release.wait()
+
+        engine = create_async_engine(
+            app_async_url(test_database_url).render_as_string(hide_password=False)
+        )
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with factory() as session:
+                summary_task = asyncio.create_task(
+                    _get_summary_repeatable_read(session, tenant_id=tenant_id, query_hook=_hook)
+                )
+                await asyncio.wait_for(paused.wait(), timeout=10)
+                # Writer commits AFTER the documents query, BEFORE the rest.
+                _insert_document("REVIEW_REQUIRED")
+                _insert_overdue_task()
+                release.set()
+                summary = await asyncio.wait_for(summary_task, timeout=10)
+
+                # Frozen read: entirely pre-write state.
+                assert summary.documents.total == 1
+                assert summary.documents.by_status["RECEIVED"] == 1
+                assert summary.awaiting_review == 0
+                assert summary.overdue_tasks == 1
+
+                # Fresh READ COMMITTED read sees the writer's commits.
+                await set_tenant_context(session, tenant_id)
+                fresh = await get_dashboard_summary(session, tenant_id=tenant_id)
+                assert fresh.documents.total == 2
+                assert fresh.awaiting_review == 1
+                assert fresh.overdue_tasks == 2
+        finally:
+            await engine.dispose()
+    finally:
+        _owner_execute(
+            test_database_url, "DELETE FROM tasks WHERE tenant_id = :t", {"t": str(tenant_id)}
+        )
+        _owner_execute(
+            test_database_url,
+            "DELETE FROM documents WHERE tenant_id = :t",
+            {"t": str(tenant_id)},
+        )

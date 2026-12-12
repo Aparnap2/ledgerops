@@ -13,17 +13,28 @@ also filters ``tenant_id`` explicitly, so a cross-tenant id simply
 does not exist and is reported as 404. Creation writes its
 ``metric_snapshot.created`` audit event in the caller's transaction,
 mirroring the checklists service.
+
+Snapshot consistency (D1 follow-up): the dashboard summary is computed
+by several aggregate queries. Under READ COMMITTED each statement sees
+its own committed state, so a snapshot could mix pre- and post-write
+values. Creation therefore reads through a dedicated REPEATABLE READ
+transaction (``_get_summary_repeatable_read``): every query observes the
+single database snapshot taken at the first statement, and the frozen
+row is inserted afterwards in the caller's transaction. The live
+``GET /dashboard/summary`` endpoint keeps READ COMMITTED semantics --
+it is a point-in-time display, not a frozen record.
 """
 
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from backend.application.metrics.dashboard import get_dashboard_summary
+from backend.application.metrics.dashboard import DashboardSummary, get_dashboard_summary
 from backend.application.metrics.roi import (
     RoiInputs,
     compute_roi,
@@ -32,6 +43,7 @@ from backend.application.metrics.roi import (
 )
 from backend.application.pagination import clamp_limit, decode_cursor, encode_cursor
 from backend.application.services import audit
+from backend.infrastructure.database.session import set_tenant_context
 from backend.infrastructure.errors import AppError
 
 __all__ = ["create_snapshot", "get_snapshot", "list_snapshots"]
@@ -70,6 +82,41 @@ def _to_record(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def _get_summary_repeatable_read(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    query_hook: Callable[[int], Awaitable[None]] | None = None,
+) -> DashboardSummary:
+    """Dashboard summary inside ONE repeatable-read transaction.
+
+    Uses a dedicated connection from a short-lived engine built on the
+    session bind's URL, so the caller's request transaction is untouched
+    (and may itself be READ COMMITTED). ``SET TRANSACTION`` must be the
+    first statement; tenant RLS context is transaction-local
+    (``set_config(..., true)``). The read transaction commits (no writes)
+    before returning; any error rolls it back.
+    """
+    engine = create_async_engine(
+        cast(Any, session.get_bind()).url.render_as_string(hide_password=False)
+    )
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+            await set_tenant_context(cast(AsyncSession, conn), tenant_id)
+            try:
+                summary = await get_dashboard_summary(
+                    conn, tenant_id=tenant_id, query_hook=query_hook
+                )
+            except BaseException:
+                await conn.rollback()
+                raise
+            await conn.commit()
+            return summary
+    finally:
+        await engine.dispose()
+
+
 async def create_snapshot(
     session: AsyncSession,
     *,
@@ -91,7 +138,7 @@ async def create_snapshot(
             status_code=422,
         )
 
-    summary = await get_dashboard_summary(session, tenant_id=tenant_id)
+    summary = await _get_summary_repeatable_read(session, tenant_id=tenant_id)
     metrics = summary.model_dump(mode="json")
     roi = to_jsonable(compute_roi(inputs))
     baseline = inputs_to_jsonable(inputs)
