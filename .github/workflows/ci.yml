@@ -1,0 +1,369 @@
+# LedgerOps CI — mirrors scripts/gates.sh exactly (see docs/DEPLOYMENT_CI.md).
+#
+# Gate mapping (scripts/gates.sh):
+#   typecheck job : `uv run mypy backend apps` + `pnpm -C apps/web tsc --noEmit`
+#   lint job      : `uv run ruff format --check backend apps tests`
+#                   `uv run ruff check backend apps tests`
+#                   `pnpm -C apps/web biome check .`
+#   unit job      : `uv run pytest -m "not integration and not e2e and not security and not eval"`
+#   web-unit job  : `pnpm -C apps/web test:unit`
+# gates.sh assumes the local compose stack is up; its unit step needs Postgres
+# because tests/conftest.py's session-autouse `app_role_login` fixture migrates
+# a test database. The unit job therefore runs a Postgres service too (below).
+#
+# Actions are pinned to commit SHAs (version tag in the trailing comment).
+# Test jobs use the throwaway local-only credentials from docker-compose.yml /
+# .env.example against ephemeral services — never repository secrets. The
+# only job that references secret names is `deploy`, and only by name.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main, feat/m0-foundation]
+  push:
+    branches: [main, feat/m0-foundation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Throwaway CI-only defaults, identical to docker-compose.yml / .env.example.
+  # Ephemeral service containers only; these are NOT production credentials.
+  ENVIRONMENT: local
+  POSTGRES_USER: ledgerops_owner
+  POSTGRES_PASSWORD: ledgerops_local_dev
+  POSTGRES_DB: ledgerops
+  APP_DATABASE_USER: ledgerops_app
+  APP_DATABASE_PASSWORD: ledgerops_app_local_dev
+  DATABASE_URL: "postgresql+asyncpg://ledgerops_app:ledgerops_app_local_dev@localhost:5434/ledgerops"
+  DATABASE_URL_SYNC: "postgresql+psycopg://ledgerops_owner:ledgerops_local_dev@localhost:5434/ledgerops"
+  REDIS_URL: "redis://localhost:6381/0"
+  S3_ENDPOINT_URL: "http://localhost:9002"
+  S3_ACCESS_KEY_ID: ledgerops
+  S3_SECRET_ACCESS_KEY: ledgerops_local_dev
+  S3_BUCKET: ledgerops-documents
+  S3_REGION: us-east-1
+  STORAGE_BACKEND: local
+  AI_PROVIDER: stub
+  GMAIL_API_BASE_URL: "http://localhost:3001"
+
+jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@bd01e18f51369d5a26f1651c3cb451d3417e3bba # v6.3.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --frozen
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: "12.11.2"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck (python)
+        run: uv run mypy backend apps
+      - name: Typecheck (web)
+        run: pnpm -C apps/web tsc --noEmit
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@bd01e18f51369d5a26f1651c3cb451d3417e3bba # v6.3.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --frozen
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: "12.11.2"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Lint (python format)
+        run: uv run ruff format --check backend apps tests
+      - name: Lint (python)
+        run: uv run ruff check backend apps tests
+      - name: Lint (web)
+        run: pnpm -C apps/web biome check .
+      - name: Validate compose files render
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose --env-file infrastructure/env.staging.example \
+            -f infrastructure/compose.staging.yml config --quiet
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      # Required to mirror scripts/gates.sh: the session-autouse fixtures in
+      # tests/conftest.py create and migrate a test database even for unit
+      # tests, which assumes the compose Postgres on localhost:5434.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ledgerops_owner
+          POSTGRES_PASSWORD: ledgerops_local_dev
+          POSTGRES_DB: ledgerops
+        ports:
+          - "5434:5432"
+        options: >-
+          --health-cmd "pg_isready -U ledgerops_owner -d ledgerops"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@bd01e18f51369d5a26f1651c3cb451d3417e3bba # v6.3.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --frozen
+      - name: Unit tests
+        run: uv run pytest -m 'not integration and not e2e and not security and not eval' --junitxml=junit-unit.xml
+      - name: Upload unit junit (on failure)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: junit-unit
+          path: junit-unit.xml
+          if-no-files-found: warn
+
+  web-unit:
+    name: Web unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: "12.11.2"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Unit tests (web)
+        run: pnpm -C apps/web test:unit
+
+  integration:
+    name: Integration + security tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [typecheck, lint]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ledgerops_owner
+          POSTGRES_PASSWORD: ledgerops_local_dev
+          POSTGRES_DB: ledgerops
+        ports:
+          - "5434:5432"
+        options: >-
+          --health-cmd "pg_isready -U ledgerops_owner -d ledgerops"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - "6381:6379"
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@bd01e18f51369d5a26f1651c3cb451d3417e3bba # v6.3.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --frozen
+      # RustFS + Mockoon cannot be GitHub service containers: they need a
+      # workspace volume mount (infrastructure/mockoon/gmail.json) and a
+      # named-volume chown to UID 10001 (objectstore-perms). Start them from
+      # the committed docker-compose.yml instead, exactly as locally.
+      - name: Start object store + mock Gmail from compose
+        run: |
+          docker compose up -d objectstore mock-gmail
+          for _ in $(seq 1 30); do
+            if curl -s -o /dev/null http://localhost:9002/ \
+               && curl -s -o /dev/null http://localhost:3001/; then
+              break
+            fi
+            sleep 2
+          done
+          curl -s -o /dev/null http://localhost:9002/
+          curl -s -o /dev/null http://localhost:3001/
+          docker compose ps
+      - name: Migrate service database (alembic upgrade head)
+        run: uv run alembic upgrade head
+      - name: Integration + security tests
+        run: uv run pytest tests/integration tests/security --junitxml=junit-integration.xml
+      - name: Upload integration junit (on failure)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: junit-integration
+          path: junit-integration.xml
+          if-no-files-found: warn
+      - name: Tear down compose services
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  e2e:
+    name: E2E tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [integration]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@bd01e18f51369d5a26f1651c3cb451d3417e3bba # v6.3.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --frozen
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: "12.11.2"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # Playwright's webServer config (apps/web/playwright.config.ts) starts the
+      # API, Celery beat, Celery worker and a production web build itself; CI
+      # only provides the backing services, at the compose host ports the app
+      # defaults and the E2E seed expect (5434 / 6381 / 9002 / 3001).
+      - name: Start backing services from compose
+        run: |
+          docker compose up -d postgres redis objectstore mock-gmail
+          for _ in $(seq 1 30); do
+            if docker compose exec -T postgres \
+                 pg_isready -U ledgerops_owner -d ledgerops >/dev/null 2>&1 \
+               && docker compose exec -T redis redis-cli ping >/dev/null 2>&1 \
+               && curl -s -o /dev/null http://localhost:9002/ \
+               && curl -s -o /dev/null http://localhost:3001/; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose exec -T postgres pg_isready -U ledgerops_owner -d ledgerops
+          docker compose exec -T redis redis-cli ping
+          docker compose ps
+      - name: Migrate database and activate app role
+        # Fresh databases have ledgerops_app as NOLOGIN after migrations;
+        # scripts.bootstrap_roles is the same activation tests/conftest.py
+        # performs for the pytest suites (Makefile `db-roles` target).
+        run: |
+          uv run alembic upgrade head
+          uv run python -m scripts.bootstrap_roles
+      - name: Install Playwright chromium
+        run: pnpm -C apps/web exec playwright install --with-deps chromium
+      - name: E2E tests (Playwright)
+        run: pnpm -C apps/web exec playwright test
+      - name: Upload Playwright report (on failure)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          if-no-files-found: warn
+      - name: Tear down compose services
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  deploy:
+    name: Deploy (production template)
+    # TEMPLATE GATE — not a claimed production deploy. Runs only on push to
+    # main, behind the `production` environment, and FAILS LOUDLY on main if
+    # the DEPLOY_* secrets below are unset. Configure the secrets and the
+    # host-side .env.staging (see docs/DEPLOYMENT_CI.md) before merging to
+    # main, or this job will be red on every main push by design.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [typecheck, lint, unit, web-unit, e2e]
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    env:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Validate staging compose renders with the example env
+        run: |
+          docker compose --env-file infrastructure/env.staging.example \
+            -f infrastructure/compose.staging.yml config --quiet
+      - name: Require deploy secrets (fail loudly on main)
+        run: |
+          missing=0
+          for name in DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_PORT DEPLOY_PATH DEPLOY_SSH_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required secret: $name (see docs/DEPLOYMENT_CI.md)"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - name: Deploy to host over SSH (staging compose template)
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          ssh-keyscan -p "$DEPLOY_SSH_PORT" -H "$DEPLOY_SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -p "$DEPLOY_SSH_PORT" "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" \
+            "IMAGE_TAG=$IMAGE_TAG DEPLOY_PATH=$DEPLOY_PATH bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$DEPLOY_PATH"
+          test -f .env.staging || { echo "::error::.env.staging missing on host (create from infrastructure/env.staging.example)"; exit 1; }
+          git fetch --depth 1 origin "$IMAGE_TAG"
+          git checkout FETCH_HEAD
+          COMPOSE="docker compose --env-file .env.staging -f infrastructure/compose.staging.yml"
+          $COMPOSE up -d postgres redis
+          mkdir -p backups
+          $COMPOSE exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' \
+            > "backups/pre-deploy-$IMAGE_TAG.sql"
+          IMAGE_TAG="$IMAGE_TAG" $COMPOSE build api worker web
+          IMAGE_TAG="$IMAGE_TAG" $COMPOSE run --rm migrate
+          IMAGE_TAG="$IMAGE_TAG" $COMPOSE up -d --remove-orphans
+          # Host-local smoke check against the API_PORT recorded in .env.staging.
+          API_PORT_FILE="$(grep -E '^API_PORT=' .env.staging | cut -d= -f2- || true)"
+          curl -fsS "http://127.0.0.1:${API_PORT_FILE:-8000}/health"
+          REMOTE

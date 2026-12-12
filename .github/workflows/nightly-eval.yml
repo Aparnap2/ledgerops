@@ -1,0 +1,50 @@
+# Nightly eval gate — stub provider only (no real LLM calls, no budget spent).
+# Scores evals/datasets/gold-v1 against its committed stub fixtures via
+# `uv run python -m evals.run --dataset gold-v1`. evals/run.py exits 0 when a
+# report was produced and 2 when the dataset/fixtures cannot be loaded; this
+# workflow asserts that exit code explicitly and always uploads the report.
+# Real-provider evals (--provider openrouter) are a separate, manual,
+# budget-gated run — see docs/DEPLOYMENT_CI.md. Never run evals in the dev loop.
+
+name: Nightly eval
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    name: Nightly eval (stub, gold-v1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@bd01e18f51369d5a26f1651c3cb451d3417e3bba # v6.3.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --frozen
+      - name: Run gold-v1 eval (stub provider)
+        run: |
+          set +e
+          uv run python -m evals.run --dataset gold-v1 --output eval-report.json
+          code=$?
+          set -e
+          echo "evals.run exit code: $code"
+          test "$code" -eq 0
+      - name: Upload eval report
+        if: "${{ !cancelled() }}"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eval-report-gold-v1
+          path: eval-report.json
+          if-no-files-found: warn
