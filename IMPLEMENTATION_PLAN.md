@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 37
 - Remaining: 12
-- Current milestone: Gate D1 checkpoint (M5 complete: T-5.1–T-5.4 ✅; M6 prep T-6.1–T-6.4 ✅) — awaiting founder D1 review. Remaining: T-6.5 backup/runbook, T-6.6 docs pack, Workstream D gold-set expansion. Data-integrity standard: `docs/DATA_INTEGRITY_ARCHITECTURE.md`
+- Current milestone: **Gate D1 APPROVED** (founder, at `9ddba5a`); executing D2 wave: T-6.5 ✅ (`67f4803`), snapshot REPEATABLE READ follow-up ✅ (`5e740ea`), CI green on GitHub Actions (head `67f4803`), T-6.6 docs pack in flight. Remaining for Gate D2: Workstream D representative gold corpus (blocked on real source documents — do not fabricate). Data-integrity standard: `docs/DATA_INTEGRITY_ARCHITECTURE.md`
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
@@ -86,6 +86,11 @@ provider, no mandatory paid infrastructure.
 - [x] T-6.3 Observability + kill switch — `a51aaa1`
 - [x] T-6.4 CI/CD templates — `0ece0e9`
 - [x] Data Integrity Architecture standard — `docs/DATA_INTEGRITY_ARCHITECTURE.md`
+- [x] **Gate D1** — **APPROVED by founder at `9ddba5a`** (2026-12-12; M4+M5 complete, qualifications: RR snapshots, CI execution, T-6.5, gold corpus — all addressed except gold corpus)
+- [x] T-6.5 Backup/restore drill + runbook — `67f4803`
+- [x] Snapshot REPEATABLE READ consistency (D1 follow-up) — `5e740ea`
+- [x] GitHub Actions CI green on PR head (`67f4803`: typecheck/lint/unit/web-unit/integration+security/e2e pass; deploy skipped by design)
+- [x] T-6.6 Documentation pack + ADRs (`docs/ARCHITECTURE.md` … `docs/DECISIONS.md`, 13 docs)
 - [x] **Gate V** — **APPROVED by founder at `6a62d81`** (2026-12-11; adapter, claim fencing, timeout/cancellation lifecycle accepted; ledger = best-effort telemetry, gold-v1 = synthetic plumbing only; PR #1 remains draft/unmerged, approval is not merge authorization)
 - [ ] M5 (T-5.1…T-5.4) → **Gate D1**
 - [ ] M6 (T-6.1…T-6.6) → **Gate D2** (pilot-ready)
@@ -638,12 +643,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** all jobs green on PR; a deliberately failing gate blocks merge.
 - **Phase:** INTEGRATION · **Deps:** T-6.1,T-6.2
 
-### T-6.5 — Backup/restore + runbook — ⏳ TODO
+### T-6.5 — Backup/restore + runbook — ✅ DONE (`67f4803`; drill PASS ×2 on 2026-12-12)
 - **Scope:** `pg_dump` schedule, restore drill, object-storage lifecycle, migration rollback procedure, incident/DLQ runbook.
 - **Accept:** restore into a clean DB verified by row-count + checksum; runbook executed once.
 - **Phase:** INTEGRATION · **Deps:** T-6.4
 
-### T-6.6 — Docs pack + ADRs — ⏳ TODO
+### T-6.6 — Docs pack + ADRs — ✅ DONE (docs pack committed with this checkpoint)
 - **Scope:** §19 artifacts: PRD, ARCHITECTURE, DATA_MODEL, ERD, API_SPEC (OpenAPI export), STATE_MACHINES, SOP, VALIDATION_RULES, RBAC_MATRIX, SECURITY, AI_EVALUATION, TEST_PLAN, RUNBOOK, DEPLOYMENT, PILOT_PLAN, ROI_MODEL, CHANGELOG, DECISIONS (ADR-001…010).
 - **Accept:** each doc has an owner-facing purpose and matches implemented behavior (spot-checked).
 - **Phase:** UNIT · **Deps:** T-6.5

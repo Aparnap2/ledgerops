@@ -32,7 +32,7 @@ Env overrides: `BACKUP_SOURCE_DB`, `BACKUP_DRILL_DB`, `STORAGE_DIR`,
 ./scripts/backup_restore_drill.sh /path/to/backup-dir   # includes restore+verify
 ```
 
-The drill restores into a fresh database, diffs row counts for 37 core
+The drill restores into a fresh database, diffs row counts for 36 core
 tables against the source, compares the document `(id, sha256)`
 aggregate, and byte-compares every storage file. It exits nonzero on
 any mismatch and drops the drill database afterwards. **A backup that
@@ -40,7 +40,7 @@ has never passed this drill is not a backup.** Run it after every
 backup-tooling or schema change, and at least monthly in production.
 
 Verified 2026-12-12: PASS against `ledgerops` (91 storage files,
-37 tables) and against `ledgerops_test` (2 documents/extractions,
+36 tables) and against `ledgerops_test` (2 documents/extractions,
 document aggregate md5 matched).
 
 ### 2.2 Cross-cluster / disaster restore
