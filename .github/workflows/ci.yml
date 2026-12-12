@@ -205,6 +205,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
       - run: uv sync --frozen
+      - name: Install OCR binaries (factory requires tesseract + pdftoppm)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr poppler-utils
       # RustFS + Mockoon cannot be GitHub service containers: they need a
       # workspace volume mount (infrastructure/mockoon/gmail.json) and a
       # named-volume chown to UID 10001 (objectstore-perms). Start them from
@@ -250,6 +252,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
       - run: uv sync --frozen
+      - name: Install OCR binaries (factory requires tesseract + pdftoppm)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr poppler-utils
       - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
         with:
           version: "12.11.2"

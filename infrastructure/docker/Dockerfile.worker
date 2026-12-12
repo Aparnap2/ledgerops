@@ -23,6 +23,12 @@ COPY scripts ./scripts
 
 FROM python:3.12-slim AS runtime
 
+# OCR binaries are a hard runtime dependency of the OpenRouter PDF path
+# (factory fails closed without them; ubuntu CI installs the same set).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --system ledgerops \
     && useradd --system --gid ledgerops --home-dir /app ledgerops \
     && mkdir -p /app/.data/storage \
