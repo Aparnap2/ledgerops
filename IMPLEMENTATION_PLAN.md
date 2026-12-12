@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 37
 - Remaining: 12
-- Current milestone: Post-Gate-V wave — M4 complete; M5 reporting (T-5.4 remaining → Gate D1); M6 prep done (T-6.1/T-6.2), T-6.3/T-6.4 next; operational evidence (gold-set expansion) pending
+- Current milestone: Gate D1 checkpoint (M5 complete: T-5.1–T-5.4 ✅; M6 prep T-6.1–T-6.4 ✅) — awaiting founder D1 review. Remaining: T-6.5 backup/runbook, T-6.6 docs pack, Workstream D gold-set expansion. Data-integrity standard: `docs/DATA_INTEGRITY_ARCHITECTURE.md`
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
@@ -82,6 +82,10 @@ provider, no mandatory paid infrastructure.
 - [x] T-5.2 ROI + metric snapshots (migration 0028) — `e03aebe`
 - [x] T-6.1 Security suite (12/12 §12.4; found+fixed revoked-session bug) — `a591c0f`
 - [x] T-6.2 Chaos suite (§12.3 invariants) — `3c3fe1c`
+- [x] T-5.4 Reporting UI — `db8128b`
+- [x] T-6.3 Observability + kill switch — `a51aaa1`
+- [x] T-6.4 CI/CD templates — `0ece0e9`
+- [x] Data Integrity Architecture standard — `docs/DATA_INTEGRITY_ARCHITECTURE.md`
 - [x] **Gate V** — **APPROVED by founder at `6a62d81`** (2026-12-11; adapter, claim fencing, timeout/cancellation lifecycle accepted; ledger = best-effort telemetry, gold-v1 = synthetic plumbing only; PR #1 remains draft/unmerged, approval is not merge authorization)
 - [ ] M5 (T-5.1…T-5.4) → **Gate D1**
 - [ ] M6 (T-6.1…T-6.6) → **Gate D2** (pilot-ready)
@@ -605,7 +609,7 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** bookkeeper 403; reverse-chronological stable ordering.
 - **Phase:** CONTRACT · **Deps:** T-0.7
 
-### T-5.4 — Dashboard + reporting UI — ⏳ TODO
+### T-5.4 — Dashboard + reporting UI — ✅ DONE (`db8128b`)
 - **Scope:** overview KPIs, client readiness, processing performance, ROI report, audit log page.
 - **Accept:** Playwright smoke per page; loading/empty/error states.
 - **Phase:** E2E · **Deps:** T-5.2,T-5.3
@@ -624,12 +628,12 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Accept:** each case asserts the documented invariant, no orphaned records.
 - **Phase:** INTEGRATION · **Deps:** T-4.4
 
-### T-6.3 — Observability + ops — ⏳ TODO
+### T-6.3 — Observability + ops — ✅ DONE (`a51aaa1`; /metrics refresh seam via MetricsMiddleware, no main.py change needed)
 - **Scope:** OTel traces across API→worker→provider, DLQ depth metric, queue lag, latency/cost per document, error tracking hook, structured log retention, kill switch for automated processing.
 - **Accept:** one trace spans API→worker→provider; kill switch stops new processing without data loss.
 - **Phase:** INTEGRATION · **Deps:** T-5.1
 
-### T-6.4 — CI/CD + deploy templates — ⏳ TODO
+### T-6.4 — CI/CD + deploy templates — ✅ DONE (`0ece0e9`; templates validated locally, no GitHub Actions run yet — first run occurs on push/PR evaluation by founder)
 - **Scope:** GitHub Actions (lint/type/unit/integration/security/e2e), branch protection doc, Dockerfiles, staging compose/env templates, migration rollback job, nightly eval workflow.
 - **Accept:** all jobs green on PR; a deliberately failing gate blocks merge.
 - **Phase:** INTEGRATION · **Deps:** T-6.1,T-6.2
