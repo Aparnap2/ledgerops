@@ -169,6 +169,35 @@ jobs:
       - name: Unit tests (web)
         run: pnpm -C apps/web test:unit
 
+  backup-drill:
+    name: Backup drill (compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@bd01e18f51369d5a26f1651c3cb451d3417e3bba # v6.3.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --frozen
+      # The drill script execs into the compose postgres service, unlike
+      # the integration job's GitHub service container (same host port).
+      # Run the compose stack here so the failure-path tests execute for
+      # real in CI instead of skipping.
+      - name: Start compose Postgres
+        run: |
+          docker compose up -d postgres
+          for _ in $(seq 1 30); do
+            if docker compose exec -T postgres pg_isready -U ledgerops_owner -d ledgerops >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose exec -T postgres pg_isready -U ledgerops_owner -d ledgerops
+      - name: Backup drill failure-path tests
+        run: uv run pytest tests/integration/test_backup_drill.py -q
+
   integration:
     name: Integration + security tests
     runs-on: ubuntu-latest
@@ -317,7 +346,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [typecheck, lint, unit, web-unit, e2e]
+    needs: [typecheck, lint, unit, web-unit, e2e, backup-drill]
     environment: production
     concurrency:
       group: production-deploy

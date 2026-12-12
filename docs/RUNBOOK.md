@@ -56,19 +56,24 @@ Roles are cluster-global and are **not** in the dump:
 2. `uv run python -m scripts.bootstrap_roles` (creates/activates
    `ledgerops_owner` DDL role and NOLOGIN `ledgerops_app`; see
    `scripts/bootstrap_roles.py`).
-3. `createdb`, then `pg_restore --no-owner --no-privileges` as in the
+3. Verify both archive checksums BEFORE using either artifact
+   (the drill script does this automatically; by hand:
+   `(cd <backup-dir> && sha256sum -c db.dump.sha256)` and
+   `(cd <backup-dir> && sha256sum -c files.tar.gz.sha256)` — any
+   mismatch means the backup media are corrupt; do not proceed).
+4. `createdb`, then `pg_restore --no-owner --no-privileges` as in the
    drill script.
-4. Restore storage files into the storage root; verify per-file
+5. Restore storage files into the storage root; verify per-file
    SHA-256 against the manifest from inside the restored storage root:
    `(cd <storage-root> && sha256sum -c <backup-dir>/storage.sha256)`
    must pass with no FAILED lines, and the extracted file list must
    equal the manifest path list (the drill diffs both).
-5. `uv run alembic current` must equal the dump's migration head;
+6. `uv run alembic current` must equal the dump's migration head;
    `uv run alembic check` must be clean before serving traffic.
-6. Start Redis (queues/DLQ state is reconstructible: outbox relay +
+7. Start Redis (queues/DLQ state is reconstructible: outbox relay +
    reprocess; in-flight Celery jobs are lost and their runs expire via
    claim leases — §4), API, beat (exactly one), worker.
-7. Smoke: `/health`, `/ready`, login, upload a document end-to-end,
+8. Smoke: `/health`, `/ready`, login, upload a document end-to-end,
    confirm extraction + audit row.
 
 ### 2.3 Point-in-time / partial restore

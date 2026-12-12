@@ -18,6 +18,7 @@ commands (plus integration/e2e/deploy stages that `gates.sh` does not cover):
 | `Unit tests`                              | `uv run pytest -m "not integration and not e2e and not security and not eval"`                                                                               | identical             |
 | `Web unit tests`                          | `pnpm -C apps/web test:unit`                                                                                                                                 | identical             |
 | `Integration + security tests`            | `uv run alembic upgrade head`; `uv run pytest tests/integration tests/security`                                                                                | not in `gates.sh` (see notes) |
+| `Backup drill (compose)`                 | `docker compose up -d postgres`; `uv run pytest tests/integration/test_backup_drill.py` (missing-table + archive-corruption failure paths; compose Postgres required) | not in `gates.sh` (see notes) |
 | `E2E tests`                               | backing services + alembic + `scripts.bootstrap_roles`; `pnpm -C apps/web exec playwright test`                                                             | not in `gates.sh` (see notes) |
 | `Deploy (production template)`           | main-push only; see "Deploy procedure"                                                                                                                         | —                     |
 

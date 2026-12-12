@@ -18,7 +18,7 @@ One task per Ralph iteration. No commit on red.
 - Total tasks: 49
 - Completed: 49 (all numbered tasks)
 - Remaining: 0 numbered tasks — open evidence workstream: representative gold corpus (blocked on real source documents; not a numbered task)
-- Current milestone: **Gate D2 engineering complete — founder re-review (final remediation)**. Gate D1 APPROVED at `9ddba5a`; D1 follow-ups landed (snapshot REPEATABLE READ `5e740ea`, backup drill hardening, docs pack `e168d9e`); GitHub Actions green on `5cb40fd`, final-remediation head being re-verified via PR checks before sign-off request. All 49 numbered tasks complete; sole remaining evidence workstream: representative gold corpus (blocked on real source documents — do not fabricate). Pilot-workflow scope only; not production certification. Data-integrity standard: `docs/DATA_INTEGRITY_ARCHITECTURE.md`
+- Current milestone: **Gate D2 engineering complete — founder re-review (final remediation)**. Gate D1 APPROVED at `9ddba5a`; D1 follow-ups landed (snapshot REPEATABLE READ `5e740ea`, backup drill hardening, docs pack `e168d9e`); GitHub Actions green on PR head `9df6b41` (all six required jobs; final-remediation head `9df6b41` verified via PR checks, run `48931004675`). All 49 numbered tasks complete; sole remaining evidence workstream: representative gold corpus (blocked on real source documents — do not fabricate). Pilot-workflow scope only; not production certification. Data-integrity standard: `docs/DATA_INTEGRITY_ARCHITECTURE.md`
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
 - Execution: autonomous inside a milestone; **stop at every gate** (A/B/C/V/E/D1/D2).
