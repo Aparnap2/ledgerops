@@ -4,7 +4,7 @@ Multi-client document workflow orchestration for accounting firms: intake,
 classification, extraction, deterministic validation, exception handling,
 human approval, and an append-only audit trail.
 
-**Status:** M0 foundation in progress. No production accounting logic yet.
+**Status:** M0–M6 implemented; Gate D1 approved, Gate D2 engineering complete pending founder sign-off. Pilot workflow scope only — not production-certified, and extraction accuracy on real documents is not yet proven (see `docs/DATA_INTEGRITY_ARCHITECTURE.md`). Human approval remains mandatory for every financial decision.
 
 ## Stack
 

@@ -1,6 +1,6 @@
 # IMPLEMENTATION_PLAN.md — LedgerOps
 
-_Last updated: 2026-12-11 by implementation agent (M4 in progress)_
+_Last updated: 2026-12-12 by implementation agent (Gate D2 remediation; all numbered tasks complete)_
 
 ## Goal
 
@@ -16,8 +16,8 @@ One task per Ralph iteration. No commit on red.
 ## Status
 
 - Total tasks: 49
-- Completed: 37
-- Remaining: 12
+- Completed: 49 (all numbered tasks)
+- Remaining: 0 numbered tasks — open evidence workstream: representative gold corpus (blocked on real source documents; not a numbered task)
 - Current milestone: **Gate D1 APPROVED** (founder, at `9ddba5a`); executing D2 wave: T-6.5 ✅ (`67f4803`), snapshot REPEATABLE READ follow-up ✅ (`5e740ea`), CI green on GitHub Actions (head `67f4803`), T-6.6 docs pack in flight. Remaining for Gate D2: Workstream D representative gold corpus (blocked on real source documents — do not fabricate). Data-integrity standard: `docs/DATA_INTEGRITY_ARCHITECTURE.md`
 - **Approval status: APPROVED (REVISED) 2026-12-10** (A-A-A-A-A + parallel amendment)
 - **Scope: all 49 tasks, M0 → M6.** Gate V remains mandatory, then M5/M6 continue.
@@ -92,8 +92,8 @@ provider, no mandatory paid infrastructure.
 - [x] GitHub Actions CI green on PR head (`67f4803`: typecheck/lint/unit/web-unit/integration+security/e2e pass; deploy skipped by design)
 - [x] T-6.6 Documentation pack + ADRs (`docs/ARCHITECTURE.md` … `docs/DECISIONS.md`, 13 docs)
 - [x] **Gate V** — **APPROVED by founder at `6a62d81`** (2026-12-11; adapter, claim fencing, timeout/cancellation lifecycle accepted; ledger = best-effort telemetry, gold-v1 = synthetic plumbing only; PR #1 remains draft/unmerged, approval is not merge authorization)
-- [ ] M5 (T-5.1…T-5.4) → **Gate D1**
-- [ ] M6 (T-6.1…T-6.6) → **Gate D2** (pilot-ready)
+- [x] M5 (T-5.1…T-5.4) → **Gate D1 APPROVED** (founder, at `9ddba5a`)
+- [x] M6 (T-6.1…T-6.6) → **Gate D2** engineering complete — founder sign-off pending final remediation (this commit); pilot workflow only, not production certification
 
 ## Locked technical decisions
 
