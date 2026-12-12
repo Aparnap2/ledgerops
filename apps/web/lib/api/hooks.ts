@@ -628,3 +628,113 @@ export function useCreateExport(documentId: string) {
     },
   });
 }
+
+// --- Dashboard (T-5.4) ------------------------------------------------------
+
+export type DashboardSummary = components["schemas"]["DashboardSummary"];
+export type DocumentsSummary = components["schemas"]["DocumentsSummary"];
+export type OpenExceptionsSummary = components["schemas"]["OpenExceptionsSummary"];
+export type ClientReadinessSummary = components["schemas"]["ClientReadiness"];
+export type ProcessingSummary = components["schemas"]["ProcessingSummary"];
+
+export const dashboardKeys = {
+  summary: ["dashboard", "summary"] as const,
+};
+
+export function useDashboardSummary(enabled = true) {
+  return useQuery({
+    queryKey: dashboardKeys.summary,
+    queryFn: () => api.request<DashboardSummary>("/api/dashboard/summary"),
+    enabled,
+    retry: false,
+  });
+}
+
+// --- Audit log (T-5.4) ------------------------------------------------------
+
+export type AuditEventOut = components["schemas"]["AuditEventOut"];
+type PageAuditEvent = components["schemas"]["Page_AuditEventOut_"];
+
+export const auditKeys = {
+  lists: ["audit-events", "list"] as const,
+};
+
+export interface AuditFilters {
+  actorType?: string;
+  action?: string;
+  resourceType?: string;
+  resourceId?: string;
+  from?: string;
+  to?: string;
+}
+
+export function useAuditEvents(filters: AuditFilters, enabled = true) {
+  const params = new URLSearchParams({ limit: "50" });
+  if (filters.actorType) params.set("actor_type", filters.actorType);
+  if (filters.action) params.set("action", filters.action);
+  if (filters.resourceType) params.set("resource_type", filters.resourceType);
+  if (filters.resourceId) params.set("resource_id", filters.resourceId);
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+  const base = params.toString();
+  return useInfiniteQuery({
+    queryKey: [...auditKeys.lists, filters],
+    queryFn: ({ pageParam }) =>
+      api.request<PageAuditEvent>(
+        `/api/audit/events?${base}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    enabled,
+    retry: false,
+  });
+}
+
+// --- Metric snapshots & ROI reports (T-5.4) ---------------------------------
+
+export type MetricSnapshotOut = components["schemas"]["MetricSnapshotOut"];
+export type MetricSnapshotCreateRequest = components["schemas"]["MetricSnapshotCreateRequest"];
+type PageMetricSnapshot = components["schemas"]["Page_MetricSnapshotOut_"];
+
+export const metricKeys = {
+  lists: ["metrics", "snapshots", "list"] as const,
+  detail: (id: string) => ["metrics", "snapshots", "detail", id] as const,
+};
+
+export function useMetricSnapshots(enabled = true) {
+  return useInfiniteQuery({
+    queryKey: metricKeys.lists,
+    queryFn: ({ pageParam }) =>
+      api.request<PageMetricSnapshot>(
+        `/api/metrics/snapshots?limit=25${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    enabled,
+    retry: false,
+  });
+}
+
+export function useMetricSnapshot(snapshotId: string) {
+  return useQuery({
+    queryKey: metricKeys.detail(snapshotId),
+    queryFn: () => api.request<MetricSnapshotOut>(`/api/metrics/snapshots/${snapshotId}`),
+    enabled: snapshotId.length > 0,
+    retry: false,
+  });
+}
+
+export function useCreateMetricSnapshot() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: MetricSnapshotCreateRequest) =>
+      api.request<MetricSnapshotOut>("/api/metrics/snapshots", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: metricKeys.lists });
+      await queryClient.invalidateQueries({ queryKey: metricKeys.detail(created.id) });
+    },
+  });
+}

@@ -38,11 +38,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
   },
   {
     section: "Reporting",
-    items: [
-      { label: "Processing Performance", milestone: "Later" },
-      { label: "Client Readiness", milestone: "Later" },
-      { label: "ROI Report", milestone: "Later" },
-    ],
+    items: [{ label: "Reports", href: "/reports" }],
   },
   {
     section: "Settings",
@@ -51,7 +47,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
       { label: "Document Types", milestone: "M1" },
       { label: "Validation Rules", milestone: "M1" },
       { label: "Integrations", milestone: "Later" },
-      { label: "Audit Log", milestone: "Later" },
+      { label: "Audit Log", href: "/audit" },
     ],
   },
 ];
