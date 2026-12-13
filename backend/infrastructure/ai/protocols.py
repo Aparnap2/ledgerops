@@ -153,19 +153,46 @@ class ClassificationResult:
 
 
 @dataclass(frozen=True)
+class OCRTextItem:
+    """One positioned text element from a parser with layout output.
+
+    Coordinates are parser-native points (LiteParse: PDF points, origin
+    top-left). Only layout-capable parsers populate items; the Tesseract
+    adapter leaves them unset. Coordinates are evidence metadata, never
+    financial values.
+    """
+
+    text: str
+    x: float
+    y: float
+    width: float
+    height: float
+    confidence: float | None = None
+
+
+@dataclass(frozen=True)
 class OCRPage:
     """Text extracted from one source page."""
 
     page_number: int
     text: str
+    items: tuple[OCRTextItem, ...] | None = None
 
 
 @dataclass(frozen=True)
 class OCRResult:
-    """Per-page OCR text plus the detected language, when known."""
+    """Per-page OCR text plus the detected language, when known.
+
+    ``parser_name``/``parser_version``/``output_sha256`` carry parser
+    provenance when the implementation provides it (LiteParse spike);
+    existing providers leave them None.
+    """
 
     pages: list[OCRPage]
     language: str | None = None
+    parser_name: str | None = None
+    parser_version: str | None = None
+    output_sha256: str | None = None
 
 
 @dataclass(frozen=True)

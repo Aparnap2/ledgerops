@@ -239,6 +239,11 @@ class Extraction(UUIDPrimaryKeyMixin, Base):
     )
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(18, 9))
     latency_ms: Mapped[int | None] = mapped_column(Integer)
+    # OCR provenance (migration 0029): parser identity/version and a hash
+    # of the canonical parsed output the extraction was based on.
+    ocr_parser: Mapped[str | None] = mapped_column(Text)
+    ocr_parser_version: Mapped[str | None] = mapped_column(Text)
+    ocr_output_sha256: Mapped[str | None] = mapped_column(Text)
     processing_status: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

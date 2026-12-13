@@ -214,3 +214,8 @@ class ExtractionMetadata(BaseModel):
     model_name: str | None = None
     prompt_version: str | None = None
     schema_version: str = SCHEMA_VERSION
+    # OCR provenance (LiteParse spike): which parser produced the text the
+    # extraction was based on. Null for stub/vision paths.
+    ocr_parser: str | None = None
+    ocr_parser_version: str | None = None
+    ocr_output_sha256: str | None = None
