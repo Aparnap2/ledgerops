@@ -141,6 +141,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
       - run: uv sync --frozen
+      - name: Install OCR binaries (DIEF tesseract stage)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr poppler-utils
       - name: Unit tests
         run: uv run pytest -m 'not integration and not e2e and not security and not eval' --junitxml=junit-unit.xml
       - name: Upload unit junit (on failure)
