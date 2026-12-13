@@ -193,3 +193,163 @@ Uploads/intake are unaffected by the pause. See `docs/RUNBOOK.md`.
   stale-but-present series rather than gaps on the API job.
 - Error tracking (`report_error`) remains a log-only hook; no external
   tracker is wired by this stage.
+
+## 9. Deployment verification
+
+Run this section at every deployment that touches the API/worker
+services, `METRICS_TOKEN`, scrape wiring, or
+`infrastructure/observability/`. It verifies the deployed system,
+not just the code: §9a/9b against the running deployment, §9c
+against the shipped rules. The automated counterpart is
+`tests/integration/test_metrics_endpoint_security.py` (real app +
+middleware gate) plus `tests/unit/test_alert_rules.py` (alert and
+dashboard exprs resolve against the registered metrics; no DB).
+
+### 9a. Token enforcement (`METRICS_TOKEN`)
+
+With `METRICS_TOKEN` set on the API service, verify each case
+against the deployed API base URL (replace `<api-base>`; send the
+token from outside the application network where possible):
+
+- [ ] `GET /metrics` with no headers → `401 {"error": "unauthorized"}`,
+      and the body contains no `ledgerops_` series (the middleware
+      rejects before the endpoint; no registry leakage).
+- [ ] `GET /metrics` with a wrong `Authorization: Bearer <token>` → `401`,
+      no leakage.
+- [ ] `GET /metrics` with a wrong `X-Metrics-Token: <token>` → `401`,
+      no leakage.
+- [ ] `GET /metrics` with the correct `Authorization: Bearer <token>` →
+      `200` and the body contains `ledgerops_dlq_depth`.
+- [ ] `GET /metrics` with the correct `X-Metrics-Token: <token>` → `200`.
+- [ ] `GET /health` with no token → `200` (the gate is scoped to
+      `path == "/metrics"` only; it must not lock out probes).
+- [ ] With `METRICS_TOKEN` unset (local/dev only) → `GET /metrics`
+      without headers → `200`. Never ship that state to an
+      environment reachable outside the scrape network (§3).
+
+Reverse-proxy / ingress notes:
+
+- **`/metrics` must never be publicly routed.** Block the path at
+  the edge (only the Prometheus scrape source may reach it), or
+  serve it only on an internal listener/vhost. The token is a
+  second control, not a license to publish the endpoint: a public
+  `/metrics` with a guessed/leaked token exposes DLQ depth,
+  provider spend and route cardinality.
+- **Forward `Authorization` deliberately.** Many proxies strip or
+  overwrite `Authorization` for application traffic (cookie/JWT
+  deployments). Decide explicitly for the scrape path: either pass
+  `Authorization` through on `/metrics` only, or standardize on
+  `X-Metrics-Token` and allowlist-forward that header. A proxy
+  that silently strips the header turns a correct Prometheus
+  config into a permanent `401` — which then pages as `ApiDown`
+  (§9b), so check the proxy rule before debugging Prometheus when
+  a scrape starts failing after a proxy change. Conversely, never
+  let a public proxy inject or forward user-supplied bearer tokens
+  *to* `/metrics`; the edge deny above is the control.
+- **Alternate-route audit.** There is exactly one Prometheus
+  scrape route: `GET /metrics` in `apps/api/main.py`
+  (`include_in_schema=False`, so it is absent from OpenAPI *by
+  design*). Verify both surfaces: (1) the OpenAPI paths
+  (`GET <api-base>/api/openapi.json`, e.g.
+  `jq -r '.paths | keys[]'`) contain no second scrape-y path —
+  the only `metrics` paths there are the cookie-authenticated
+  business routes `/api/metrics/snapshots*`, which are not a
+  Prometheus endpoint and must stay authenticated as such;
+  (2) the runtime route table has exactly one `/metrics` route,
+  e.g. from the deployment's Python environment:
+  `python -c "from apps.api.main import create_app; app = create_app(); print([r.path for r in app.routes if getattr(r, 'path', '') == '/metrics'])"`
+  → `['/metrics']`. A duplicate registration is the classic way a
+  gate gets bypassed: the middleware matches the exact path
+  `"/metrics"` only.
+
+### 9b. Worker endpoint discovery — absent means page, not healthy
+
+`WorkerDown` and `ApiDown` use `absent(...)` on purpose:
+`absent(ledgerops_processing_runs_running{job="ledgerops-worker"})`
+and `absent(ledgerops_http_requests_total{job="ledgerops-api"})`,
+each `for: 5m`. When a scrape target disappears (process down,
+port unbound, network cut), its series age out and `absent()`
+fires — a missing worker/API endpoint must **page**, never read
+as "no data, therefore healthy". Verify at deploy:
+
+- [ ] Both targets are `up` in Prometheus (`up{job="ledgerops-worker"}`
+      and `up{job="ledgerops-api"}`), and
+      `ledgerops_processing_runs_running{job="ledgerops-worker"}` and
+      `ledgerops_http_requests_total{job="ledgerops-api"}` return
+      series. The worker series exists from the first scrape
+      because `start_worker_metrics_server()` seeds the DB gauges
+      at server start (§1/§2).
+- [ ] The worker runs with `WORKER_METRICS_PORT` set (e.g. `9104`)
+      and the startup log shows
+      `observability.worker_metrics_server_started`. With the port
+      unset/`0` the endpoint never binds and `WorkerDown` fires
+      permanently *by design* — enable it or remove the rule under
+      change control; do not silence it by deleting the alert
+      without recording why.
+- [ ] Compose/network publication: the worker metrics port stays
+      on the **internal network only** that Prometheus scrapes
+      over (§2/§3). Worker and Prometheus share a compose network
+      and the target stays `worker:9104`; do **not** publish
+      `9104` on the host/internet. If a host-based Prometheus
+      truly needs it, bind the mapping to loopback only
+      (`127.0.0.1:9104:9104`). Recall the worker server
+      (`prometheus_client.start_http_server`) has **no auth** —
+      network segmentation is the control, or put it behind an
+      authenticated proxy/mTLS sidecar if it must cross a trust
+      boundary.
+
+### 9c. Firing test procedure
+
+Static validation first (from the repo root; mount the files for
+Prometheus itself per §4):
+
+```bash
+promtool check rules infrastructure/observability/alerts.yml
+promtool check config infrastructure/observability/prometheus.yml
+```
+
+`check config` also loads `alerts.yml` via `rule_files`. Both must
+pass before reloading/deploying Prometheus. Then exercise a real
+firing path in **staging only** — do not manufacture conditions in
+production:
+
+1. **DLQ alert (manual).** Create a poison DLQ entry in staging —
+   either drive a task that exhausts its retries into
+   `dead_letter_tasks` via the normal worker path, or insert a
+   staging-only dead-letter row with your ops tooling. The API
+   scrape refreshes `ledgerops_dlq_depth` from the DB (§1), so
+   after the next scrape the gauge is `≥ 1`; watch
+   `DLQDepthHigh` go pending → firing after its `for: 15m`
+   (that duration is the point of the exercise — confirm the
+   Alertmanager notification, not just the Prometheus state).
+   `DLQDepthCritical` needs depth `> 10` for 15m; only stack
+   staging entries if you specifically need to prove it. Clean
+   up by replaying/discarding the entry per `docs/RUNBOOK.md`
+   and confirm the alert resolves.
+2. **Absent-series alerts (manual).** In staging, stop the worker
+   scrape (e.g. restart the worker with `WORKER_METRICS_PORT=0`)
+   and confirm `WorkerDown` fires after 5m; restore it. Repeat
+   equivalently for the API target/`ApiDown` only if a maintenance
+   window makes it safe.
+3. **Rule-unit alternative.** Where the deployment maintains a
+   PromQL test file alongside the mounted rules (operator-owned;
+   none is committed to this repo), exercise firing without
+   touching staging data:
+   `promtool test rules <maintained-test-file>.yml`, with
+   scenarios that hold each expr true past its `for:` duration
+   and assert the alert name fires. Whichever route you take,
+   record which alerts were proven firing at this deployment.
+
+### 9d. Threshold tuning note
+
+`ProviderCostBurn` ships with a **placeholder** threshold:
+`rate(ledgerops_provider_cost_usd_total[15m]) * 3600 > 1` for 15m,
+i.e. > $1/hour sustained (§6, flagged `TODO(tune)` in
+`alerts.yml`). It is not derived from any provider budget. Before
+relying on it in an environment, tune the `> 1` (and
+`for:`) in `alerts.yml` to that environment's real provider
+budget/burn-rate policy, reload Prometheus (`promtool check
+rules/…` first), and update the §6 table in the same change.
+Until then, treat a firing `ProviderCostBurn` as "spend is
+non-trivial — check `provider_calls`", not as a budget breach,
+and treat silence as no signal at all.
