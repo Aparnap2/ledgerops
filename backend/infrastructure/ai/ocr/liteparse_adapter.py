@@ -236,6 +236,7 @@ class LiteParseOCRAdapter:
             pages=pages,
             parser_name="liteparse",
             parser_version=_package_version(),
+            parser_backend=self.backend,
             output_sha256=_output_sha256(pages),
         )
 

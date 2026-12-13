@@ -192,6 +192,7 @@ class OCRResult:
     language: str | None = None
     parser_name: str | None = None
     parser_version: str | None = None
+    parser_backend: str | None = None
     output_sha256: str | None = None
 
 

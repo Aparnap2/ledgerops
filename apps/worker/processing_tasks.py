@@ -709,11 +709,11 @@ async def _persist_extraction(
                         "(tenant_id, document_id, document_version_id, run_id, provider, "
                         " model_name, prompt_version, schema_version, extracted_data, "
                         " confidence_data, processing_status, cost_usd, latency_ms, "
-                        " ocr_parser, ocr_parser_version, ocr_output_sha256) "
+                        " ocr_parser, ocr_parser_version, ocr_backend, ocr_output_sha256) "
                         "VALUES (:t, :doc, :ver, :run, :provider, :model, :prompt, "
                         " :schema, CAST(:extracted AS jsonb), "
                         " CAST(:confidence AS jsonb), 'SUCCEEDED', :cost_usd, :latency_ms, "
-                        " :ocr_parser, :ocr_parser_version, :ocr_output_sha256) "
+                        " :ocr_parser, :ocr_parser_version, :ocr_backend, :ocr_output_sha256) "
                         "RETURNING id"
                     ),
                     {
@@ -731,6 +731,7 @@ async def _persist_extraction(
                         "latency_ms": output.latency_ms,
                         "ocr_parser": output.metadata.ocr_parser,
                         "ocr_parser_version": output.metadata.ocr_parser_version,
+                        "ocr_backend": output.metadata.ocr_backend,
                         "ocr_output_sha256": output.metadata.ocr_output_sha256,
                     },
                 )

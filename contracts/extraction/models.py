@@ -218,4 +218,5 @@ class ExtractionMetadata(BaseModel):
     # extraction was based on. Null for stub/vision paths.
     ocr_parser: str | None = None
     ocr_parser_version: str | None = None
+    ocr_backend: str | None = None
     ocr_output_sha256: str | None = None

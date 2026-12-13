@@ -357,7 +357,8 @@ def _pipeline_state(
                 conn.execute(
                     text(
                         "SELECT provider, model_name, prompt_version, schema_version, "
-                        "extracted_data, confidence_data, processing_status, cost_usd, latency_ms "
+                        "extracted_data, confidence_data, processing_status, cost_usd, latency_ms, "
+                        "ocr_parser, ocr_parser_version, ocr_backend, ocr_output_sha256 "
                         "FROM extractions "
                         "WHERE tenant_id = :t AND document_id = :doc"
                     ),
@@ -412,6 +413,8 @@ async def test_openrouter_pipeline_extracts_and_validates(
     from decimal import Decimal
 
     assert extraction["cost_usd"] == Decimal("0.0025")
+    assert extraction["ocr_parser"] is None  # fake OCR carries no provenance
+    assert extraction["ocr_backend"] is None
     assert isinstance(extraction["latency_ms"], int) and extraction["latency_ms"] >= 0
 
 

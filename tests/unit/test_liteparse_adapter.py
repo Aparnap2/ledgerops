@@ -152,6 +152,7 @@ def test_sorts_pages_and_items_and_sets_provenance(monkeypatch: pytest.MonkeyPat
     assert first.items[1].confidence is None
     assert result.pages[1].text == "Page two"
     assert result.parser_name == "liteparse"
+    assert result.parser_backend == "tesseract"
     assert result.parser_version  # installed version or "unknown" fallback
     assert result.output_sha256 is not None
     assert len(result.output_sha256) == 64
@@ -286,6 +287,7 @@ def test_real_liteparse_parse_generated_pdf() -> None:
     assert result.pages[0].page_number == 1
     assert "Acme Supplies" in result.pages[0].text
     assert result.parser_name == "liteparse"
+    assert result.parser_backend == "tesseract"
     assert result.parser_version not in (None, "", "unknown")
     assert result.output_sha256 is not None
     assert len(result.output_sha256) == 64

@@ -243,6 +243,7 @@ class Extraction(UUIDPrimaryKeyMixin, Base):
     # of the canonical parsed output the extraction was based on.
     ocr_parser: Mapped[str | None] = mapped_column(Text)
     ocr_parser_version: Mapped[str | None] = mapped_column(Text)
+    ocr_backend: Mapped[str | None] = mapped_column(Text)
     ocr_output_sha256: Mapped[str | None] = mapped_column(Text)
     processing_status: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(

@@ -1,9 +1,11 @@
 # LiteParse OCR Spike
 
-_Status: opt-in spike, uncommitted working-tree change on top of `7138bb1`.
-Captured 2026-12-13 on the dev machine (Python 3.12, `liteparse` 2.23.4,
-system `tesseract`/`pdftoppm` present). Recommendation up front: **keep
-opt-in; do not change the default.**_
+_Status: committed at `557f1e1` (schema plumbing `7138bb1`, migration 0029;
+backend-identity follow-up migration 0030). Captured 2026-12-13 on the
+dev machine (Python 3.12, `liteparse` 2.23.4, system
+`tesseract`/`pdftoppm` present). Founder review: **accept as opt-in;
+do not change the default** — evidence supports layout/provenance
+capability, not invoice-accuracy improvement._
 
 ## Scope and non-goals
 
@@ -18,11 +20,13 @@ This spike proves the plumbing for a second OCR parser behind the existing
   with `\n`, falling back to the page's own `text` when items are missing;
   empty pages are preserved).
 - OCR provenance is threaded end to end on the PDF path only:
-  `OCRResult.parser_name/parser_version/output_sha256` →
+  `OCRResult.parser_name/parser_version/parser_backend/output_sha256` →
   OpenRouter `_content_parts` →
-  `ExtractionMetadata.ocr_parser/ocr_parser_version/ocr_output_sha256` →
-  `extractions.ocr_parser/ocr_parser_version/ocr_output_sha256` in
-  `_persist_extraction` (schema from frozen migration `0029`).
+  `ExtractionMetadata.ocr_parser/ocr_parser_version/ocr_backend/ocr_output_sha256` →
+  `extractions.ocr_parser/ocr_parser_version/ocr_backend/ocr_output_sha256` in
+  `_persist_extraction` (schema from frozen migrations `0029`+`0030`).
+  The backend (`tesseract` vs `ocria-nano`) is persisted as its own field
+  so parser identity and execution configuration stay distinct.
   Vision/text paths and `classify()` carry no provenance (`None`), unchanged.
 - Selection lives in one place: `factory._ocr_provider_from_settings`.
 
@@ -123,6 +127,12 @@ tests/unit/test_openrouter_adapter.py tests/integration/test_openrouter_pipeline
   `output_sha256` makes drift *visible* in stored provenance (and the
   benchmark's normalized-text hash makes text drift visible), but does not
   prevent it; pin the version and re-run the benchmark on upgrades.
+- **Reading order is a heuristic**: items are sorted by `(y, x)`, which is
+  not proof of semantic reading order for multi-column invoices, dense
+  tables, or wrapped line items. OpenRouter consumes the reconstructed
+  page *text* (not the boxes), so an ordering mistake affects extraction
+  before bbox evidence is ever used downstream. Explicit evaluation item
+  for the representative corpus (row/column preservation checks).
 - **Born-digital shortcut**: for PDFs with embedded text the parser may not
   OCR at all, so born-digital results flatter both speed and accuracy vs
   scanned invoices. Scanned/sampled evidence is required before any claim.

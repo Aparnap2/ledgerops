@@ -421,11 +421,13 @@ class OpenRouterExtractor:
             "No prose or markdown."
         )
         try:
-            content_parts, _pages, _ocr_parser, _ocr_version, _ocr_sha = self._content_parts(
-                prompt=prompt,
-                content=content,
-                mime_type=mime_type,
-                paginate_pdf=False,
+            content_parts, _pages, _ocr_parser, _ocr_version, _ocr_backend, _ocr_sha = (
+                self._content_parts(
+                    prompt=prompt,
+                    content=content,
+                    mime_type=mime_type,
+                    paginate_pdf=False,
+                )
             )
             outcome = self._chat_completion(content_parts=content_parts, op_started=started)
         except ProviderError as exc:
@@ -506,11 +508,13 @@ class OpenRouterExtractor:
         # itself never enters the prompt.
         mime_type = _infer_mime_type(filename=filename, content=content)
         try:
-            content_parts, pages, ocr_parser, ocr_version, ocr_sha = self._content_parts(
-                prompt=prompt,
-                content=content,
-                mime_type=mime_type,
-                paginate_pdf=True,
+            content_parts, pages, ocr_parser, ocr_version, ocr_backend, ocr_sha = (
+                self._content_parts(
+                    prompt=prompt,
+                    content=content,
+                    mime_type=mime_type,
+                    paginate_pdf=True,
+                )
             )
             outcome = self._chat_completion(content_parts=content_parts, op_started=started)
         except ProviderError as exc:
@@ -540,6 +544,7 @@ class OpenRouterExtractor:
                 schema_version=SCHEMA_VERSION,
                 ocr_parser=ocr_parser,
                 ocr_parser_version=ocr_version,
+                ocr_backend=ocr_backend,
                 ocr_output_sha256=ocr_sha,
             )
             return ExtractionOutput(
@@ -575,12 +580,14 @@ class OpenRouterExtractor:
         content: bytes,
         mime_type: str,
         paginate_pdf: bool,
-    ) -> tuple[list[dict[str, Any]], dict[int, str] | None, str | None, str | None, str | None]:
+    ) -> tuple[
+        list[dict[str, Any]], dict[int, str] | None, str | None, str | None, str | None, str | None
+    ]:
         """Vision part for images; OCR/decoded text prompt otherwise.
 
         Returns the message parts, per-page OCR text (extract only
         consumes it, for evidence verification), and the OCR parser
-        provenance triple (parser name/version/output sha256) from the
+        provenance quadruple (parser name/version/backend/output sha256) from the
         PDF OCR path only — image and decoded-text paths carry Nones.
         PDFs never fall back to decoded bytes: without an OCR provider
         they are an output error.
@@ -589,10 +596,18 @@ class OpenRouterExtractor:
         if normalized.startswith("image/"):
             if len(content) > _IMAGE_BYTE_LIMIT:
                 raise ProviderOutputError("openrouter image content exceeds 8MB limit")
-            return [_text_part(prompt), _image_part(normalized, content)], None, None, None, None
+            return (
+                [_text_part(prompt), _image_part(normalized, content)],
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
         pages: dict[int, str] | None = None
         ocr_parser: str | None = None
         ocr_parser_version: str | None = None
+        ocr_backend: str | None = None
         ocr_output_sha256: str | None = None
         if normalized == "application/pdf":
             if self._ocr_provider is None:
@@ -600,6 +615,7 @@ class OpenRouterExtractor:
             ocr_result = self._ocr_provider.extract_text(content=content, mime_type=normalized)
             ocr_parser = ocr_result.parser_name
             ocr_parser_version = ocr_result.parser_version
+            ocr_backend = ocr_result.parser_backend
             ocr_output_sha256 = ocr_result.output_sha256
             pages = {page.page_number: page.text for page in ocr_result.pages}
             if paginate_pdf:
@@ -623,6 +639,7 @@ class OpenRouterExtractor:
             pages,
             ocr_parser,
             ocr_parser_version,
+            ocr_backend,
             ocr_output_sha256,
         )
 
