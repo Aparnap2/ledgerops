@@ -322,3 +322,35 @@ after the amendment.
 | `evals/dief/run.py` | `python -m evals.dief.run` CLI shim |
 | `scripts/intake_corpus.py` | permissioned intake of one real document into a corpus (provenance + gold, loader-validated) |
 | `tests/unit/test_dief.py` | loader, runner, exit-code, and failure-recording tests |
+
+
+## Statistical confidence (added pre-corpus)
+
+Every proportion in the report is accompanied by its denominator and a
+95% Wilson score interval (`*_ci95` keys; per-field exact-match intervals
+use per-field eligible-case denominators in
+`critical_field_eligible_cases`). A threshold "pass" on a handful of
+documents has a wide interval by construction and must not be read as
+generalization evidence; sample sizes travel with every percentage.
+
+## Corpus independence and freezing
+
+- The report carries `corpus_composition` over the *selected* cases:
+  counts by `source_kind` and split, distinct/duplicate SHA-256 groups,
+  distinct suppliers (gold `supplier_name`) with top-supplier share and
+  a `dominated_by_single_supplier` flag (≥10 cases and >50% one
+  supplier), distinct gold document types, and the corpus manifest
+  SHA-256 (`corpus_manifest_sha256`, also top-level). A corpus dominated
+  by one supplier/template, or containing duplicate payloads, cannot
+  support generalization claims regardless of field scores.
+- Freeze discipline: annotate cases with `"split": "dev"` (tuning) or
+  `"heldout"` (evaluation) in the manifest, record the manifest hash,
+  and evaluate with `--split heldout`. Unsplit cases are excluded by
+  any split filter. Thresholds (above) are applied to the held-out run
+  unchanged.
+- `cost_per_approved_document_usd` counts ALL reported extraction cost
+  — successes, failures, and retried attempts (including `cost_usd`
+  attached to raised provider errors) — divided by the
+  simulated-approved count. Approval/export outcomes remain explicitly
+  `simulated` (`approved_metric_kind: "simulated"`); DIEF never executes
+  approval or export.

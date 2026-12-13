@@ -636,3 +636,190 @@ def test_stage_record_defaults_are_explicit_nulls() -> None:
     assert rendered["error_class"] is None
     assert rendered["error"] is None
     assert rendered["metrics"] == {}
+
+
+# --- statistical confidence, composition, split, failure cost ----------------
+
+
+def test_wilson_interval_bounds() -> None:
+    from evals.dief.runner import _wilson_interval
+
+    assert _wilson_interval(0, 0) is None
+    interval = _wilson_interval(0, 10)
+    assert interval is not None
+    lo, hi = interval
+    assert lo == 0.0 and 0.0 < hi <= 1.0
+    interval = _wilson_interval(10, 10)
+    assert interval is not None
+    lo, hi = interval
+    assert 0.0 < lo < hi == 1.0
+    interval = _wilson_interval(5, 10)
+    assert interval is not None
+    lo, hi = interval
+    assert lo < 0.5 < hi
+
+
+def test_outcomes_carry_intervals_and_composition(synthetic_corpus: Path) -> None:
+    report = run_corpus(synthetic_corpus, parsers=("tesseract",), extractor="none")
+    outcomes = report["aggregates"]["document_outcomes"]
+    assert outcomes["approved_metric_kind"] == "simulated"
+    assert outcomes["cases_total_n"] == 2
+    for key in (
+        "all_critical_correct_ci95",
+        "requiring_human_correction_ci95",
+        "blocked_by_validation_ci95",
+        "simulated_approved_ci95",
+        "simulated_approved_and_exported_ci95",
+    ):
+        interval = outcomes[key]
+        assert interval is not None and len(interval) == 2
+    # Intervention interval must bracket the point estimate.
+    rate = report["aggregates"]["intervention_rate"]
+    lo, hi = outcomes["requiring_human_correction_ci95"]
+    assert lo <= rate <= hi
+    composition = report["aggregates"]["corpus_composition"]
+    assert composition["cases_total"] == 2
+    assert composition["by_source_kind"] == {"synthetic-rendered": 2}
+    assert composition["distinct_sha256"] == 2
+    assert composition["duplicate_sha256_groups"] == 0
+    assert composition["dominated_by_single_supplier"] is False
+    import hashlib
+
+    manifest_bytes = (synthetic_corpus / "manifest.json").read_bytes()
+    assert composition["corpus_manifest_sha256"] == hashlib.sha256(manifest_bytes).hexdigest()
+    assert report["corpus_manifest_sha256"] == composition["corpus_manifest_sha256"]
+
+
+def test_split_filter_selects_heldout_only(synthetic_corpus: Path, tmp_path: Path) -> None:
+    corpus_dir = _copy_corpus(synthetic_corpus, "split-case", tmp_path)
+    manifest = _load_manifest(corpus_dir)
+    assert len(manifest["cases"]) == 2
+    manifest["cases"][0]["split"] = "dev"
+    manifest["cases"][1]["split"] = "heldout"
+    _write_manifest(corpus_dir, manifest)
+
+    report = run_corpus(corpus_dir, parsers=("tesseract",), extractor="none", split="heldout")
+    assert report["split"] == "heldout"
+    assert report["aggregates"]["cases_total"] == 1
+    assert [c["id"] for c in report["cases"]] == [manifest["cases"][1]["id"]]
+    assert report["cases"][0]["split"] == "heldout"
+    composition = report["aggregates"]["corpus_composition"]
+    assert composition["by_split"] == {"dev": 0, "heldout": 1, "unsplit": 0}
+
+
+def test_cost_per_approved_includes_failed_attempt_cost(
+    synthetic_corpus: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failed extraction attempts contribute their reported cost to the
+    numerator (founder critique: cost/approved must not count only
+    successful calls)."""
+    import hashlib as _hashlib
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from contracts.extraction.models import (
+        SCHEMA_VERSION,
+        DocumentType,
+        EvidencedInvoiceExtraction,
+        ExtractionMetadata,
+    )
+    from evals.dief import runner as _runner
+    from evals.dief.runner import _ExtractorBundle
+
+    from backend.infrastructure.ai.protocols import (
+        ClassificationResult,
+        ExtractionOutput,
+        ProviderUnavailable,
+    )
+
+    corpus_dir = _copy_corpus(synthetic_corpus, "cost-case", tmp_path)
+    manifest = _load_manifest(corpus_dir)
+    ok_sha = str(manifest["cases"][0]["sha256"])
+    fail_sha = str(manifest["cases"][1]["sha256"])
+
+    def evidenced(value: Any) -> dict[str, Any]:
+        return {"value": value, "page": 1, "confidence": "0.9"}
+
+    def money(amount: str) -> dict[str, Any]:
+        return evidenced({"amount": amount, "currency": "INR"})
+
+    extraction_obj = EvidencedInvoiceExtraction.model_validate(
+        {
+            "supplier_name": evidenced("Acme Supplies"),
+            "supplier_gstin": evidenced("29ABCDE1234F1Z5"),
+            "invoice_number": evidenced("INV-1001"),
+            "invoice_date": evidenced("2026-12-01"),
+            "taxable_value": money("100.00"),
+            "cgst": money("9.00"),
+            "sgst": money("9.00"),
+            "grand_total": money("118.00"),
+            "lines": [
+                {
+                    "description": "Synthetic services",
+                    "quantity": "1",
+                    "unit_price": {"amount": "100.00", "currency": "INR"},
+                    "taxable_value": {"amount": "100.00", "currency": "INR"},
+                    "tax_rate": "18",
+                    "tax_amount": {"amount": "18.00", "currency": "INR"},
+                    "total_amount": {"amount": "100.00", "currency": "INR"},
+                }
+            ],
+        }
+    )
+
+    class _FakeExtractor:
+        def classify(self, **kwargs: Any) -> ClassificationResult:
+            return ClassificationResult(
+                document_type=DocumentType.PURCHASE_INVOICE, confidence=Decimal("0.9")
+            )
+
+        def extract(self, *, content: bytes, **kwargs: Any) -> ExtractionOutput:
+            digest = _hashlib.sha256(content).hexdigest()
+            if digest == fail_sha:
+                exc = ProviderUnavailable("provider down")
+                exc.cost_usd = Decimal("0.01")
+                raise exc
+            assert digest == ok_sha
+            return ExtractionOutput(
+                extraction=extraction_obj,
+                metadata=ExtractionMetadata(
+                    provider="fake",
+                    model_name="fake-model",
+                    prompt_version="fake-v1",
+                    schema_version=SCHEMA_VERSION,
+                ),
+                confidence=Decimal("0.9"),
+                cost_usd=Decimal("0.02"),
+            )
+
+        def close(self) -> None:
+            return None
+
+    def _fake_bundle(mode: Any, **kwargs: Any) -> _ExtractorBundle:
+        return _ExtractorBundle(
+            mode="stub",
+            extractor=_FakeExtractor(),
+            transformation_version="fake/fake-model",
+        )
+
+    monkeypatch.setattr(_runner, "_build_extractor", _fake_bundle)
+
+    def _fake_engine() -> Any:
+        result = SimpleNamespace(
+            passed=True,
+            issues=[],
+            ruleset_version="rules/v1",
+        )
+        result.model_dump_json = lambda: "{}"
+        return SimpleNamespace(run=lambda *a, **k: result)
+
+    monkeypatch.setattr(_runner, "build_default_engine", _fake_engine)
+
+    report = run_corpus(corpus_dir, parsers=("tesseract",), extractor="stub")
+    outcomes = report["aggregates"]["document_outcomes"]
+    # Case 1 approved (all critical correct + validation passed); case 2
+    # failed extraction. Cost numerator = 0.02 success + 0.01 failure.
+    assert outcomes["simulated_approved_pct"] == 0.5
+    assert outcomes["cost_per_approved_document_usd"] == "0.03"
+    fail_case = _case_by_id(report, manifest["cases"][1]["id"])
+    assert fail_case["stages"]["extraction"]["metrics"]["cost_usd"] == "0.01"

@@ -476,6 +476,23 @@ def _skipped(
     )
 
 
+def _wilson_interval(successes: int, total: int) -> list[float] | None:
+    """95% Wilson score interval for a proportion (None when total == 0).
+
+    Percentages from tiny corpora are weak evidence; every reported
+    proportion carries its interval + denominator so a pass on a handful
+    of documents cannot be mistaken for generalization.
+    """
+    if total <= 0:
+        return None
+    z = 1.959964
+    p_hat = successes / total
+    denom = 1.0 + z * z / total
+    centre = (p_hat + z * z / (2.0 * total)) / denom
+    margin = (z / denom) * math.sqrt((p_hat * (1.0 - p_hat) + z * z / (4.0 * total)) / total)
+    return [round(max(0.0, centre - margin), 6), round(min(1.0, centre + margin), 6)]
+
+
 def _percentile(values: Sequence[int], percentile: float) -> int | None:
     """Nearest-rank percentile, or None for an empty sample."""
     if not values:
@@ -540,6 +557,7 @@ def run_corpus(
     allow_live: bool = False,
     fixtures_path: str | Path | None = None,
     providers: Mapping[str, OCRProvider] | None = None,
+    split: str | None = None,
 ) -> dict[str, Any]:
     """Run DIEF over a corpus directory and return the report dict.
 
@@ -563,16 +581,25 @@ def run_corpus(
     critical field matched exactly; ``simulated_approved_and_exported_pct``
     counts that same set because export would be deterministic from the
     approved snapshot. ``cost_per_approved_document_usd`` is the total
-    extraction cost reported by providers (Decimal sum over all cases that
-    reported ``cost_usd``) divided by the simulated-approved count, and is
+    extraction cost reported by providers (Decimal sum over ALL cases that
+    reported ``cost_usd`` -- successes, failures and retried attempts
+    alike, including ``cost_usd`` attached to raised provider errors)
+    divided by the simulated-approved count, and is
     null when that count is zero or no case reported any cost.
     """
+    if split not in (None, "dev", "heldout"):
+        raise ValueError(f"unknown split {split!r} (supported: dev, heldout)")
     if extractor not in _EXTRACTOR_MODES:
         raise ValueError(
             f"unknown extractor mode {extractor!r} (supported: {', '.join(_EXTRACTOR_MODES)})"
         )
     parser_names = parse_parser_names(parsers)
     corpus = load_corpus(corpus_dir)
+    # Freeze discipline: dev (tuning) and heldout (evaluation) splits are
+    # selected here, never mixed silently. Unsplit cases are excluded
+    # whenever a split filter is given.
+    selected_cases = tuple(c for c in corpus.cases if split is None or c.split == split)
+    manifest_sha256 = _sha256_bytes((corpus.directory / "manifest.json").read_bytes())
     specs = _build_parsers(parser_names, providers)
     bundle = _build_extractor(
         extractor,
@@ -603,7 +630,7 @@ def run_corpus(
     # an absent key.
     critical_exact_eligible: dict[str, int] = {}
     critical_exact_matches: dict[str, int] = {}
-    for case in corpus.cases:
+    for case in selected_cases:
         for field_name in case.gold.critical:
             field_counts.setdefault(field_name, {"tp": 0, "fp": 0, "fn": 0})
             critical_exact_eligible.setdefault(field_name, 0)
@@ -619,7 +646,7 @@ def run_corpus(
     extraction_cost_reported = False
     per_case_processing_ms: list[int] = []
 
-    for case in corpus.cases:
+    for case in selected_cases:
         stages: dict[str, dict[str, Any]] = {}
 
         # --- ingest ------------------------------------------------------
@@ -972,6 +999,14 @@ def run_corpus(
                         },
                     ).to_dict()
                 else:
+                    err_cost = getattr(ex_error, "cost_usd", None) if ex_error else None
+                    err_cost_str: str | None = None
+                    if isinstance(err_cost, (Decimal, int, float)) and not isinstance(
+                        err_cost, bool
+                    ):
+                        extraction_cost_total += Decimal(str(err_cost))
+                        extraction_cost_reported = True
+                        err_cost_str = str(err_cost)
                     stages["extraction"] = StageRecord(
                         stage="extraction",
                         status="error",
@@ -980,7 +1015,11 @@ def run_corpus(
                         latency_ms=ex_latency,
                         error_class=_error_class(ex_error) if ex_error else "unknown",
                         error=_error_text(ex_error) if ex_error else "extractor returned no output",
-                        metrics={"extractor": extractor, "available": False},
+                        metrics={
+                            "extractor": extractor,
+                            "available": False,
+                            "cost_usd": err_cost_str,
+                        },
                     ).to_dict()
             else:
                 extraction_present = True
@@ -1160,6 +1199,7 @@ def run_corpus(
                 "file": case.file,
                 "sha256": case.sha256,
                 "source_kind": case.source_kind.value,
+                "split": case.split,
                 "stages": stages,
             }
         )
@@ -1239,6 +1279,57 @@ def run_corpus(
             field_name: ((critical_exact_matches[field_name] / eligible) if eligible else None)
             for field_name, eligible in sorted(critical_exact_eligible.items())
         },
+        # Approval/export here are SIMULATED dispositions derived from
+        # extraction+validation+gold agreement -- never actual approvals.
+        "approved_metric_kind": "simulated",
+        "cases_total_n": total_cases,
+        "all_critical_correct_ci95": _wilson_interval(all_critical_correct_count, total_cases),
+        "requiring_human_correction_ci95": _wilson_interval(intervention_count, total_cases),
+        "blocked_by_validation_ci95": _wilson_interval(blocked_by_validation_count, total_cases),
+        "simulated_approved_ci95": _wilson_interval(simulated_approved_count, total_cases),
+        "simulated_approved_and_exported_ci95": _wilson_interval(
+            simulated_approved_count, total_cases
+        ),
+        "critical_field_eligible_cases": dict(sorted(critical_exact_eligible.items())),
+        "critical_field_exact_match_ci95": {
+            field_name: _wilson_interval(critical_exact_matches[field_name], eligible)
+            for field_name, eligible in sorted(critical_exact_eligible.items())
+        },
+    }
+    # Corpus independence composition (over the SELECTED cases): a corpus
+    # dominated by one supplier/template or containing duplicate payloads
+    # cannot support generalization claims regardless of field scores.
+    from collections import Counter
+
+    _sha_counts = Counter(c.sha256 for c in selected_cases)
+    _supplier_counts = Counter(
+        name
+        for c in selected_cases
+        if (name := (c.gold.critical.get("supplier_name") or "").strip().casefold())
+    )
+    _top_supplier, _top_supplier_n = (
+        _supplier_counts.most_common(1)[0] if _supplier_counts else (None, 0)
+    )
+    corpus_composition: dict[str, Any] = {
+        "cases_total": len(selected_cases),
+        "by_source_kind": dict(Counter(c.source_kind.value for c in selected_cases)),
+        "by_split": {
+            "dev": sum(1 for c in selected_cases if c.split == "dev"),
+            "heldout": sum(1 for c in selected_cases if c.split == "heldout"),
+            "unsplit": sum(1 for c in selected_cases if c.split is None),
+        },
+        "distinct_sha256": len(_sha_counts),
+        "duplicate_sha256_groups": sum(1 for n in _sha_counts.values() if n > 1),
+        "distinct_suppliers": len(_supplier_counts),
+        "top_supplier": _top_supplier,
+        "top_supplier_share": (_top_supplier_n / len(selected_cases)) if selected_cases else None,
+        "dominated_by_single_supplier": bool(
+            len(selected_cases) >= 10 and _top_supplier_n / max(len(selected_cases), 1) > 0.5
+        ),
+        "distinct_document_types": len(
+            {c.gold.document_type for c in selected_cases if c.gold.document_type}
+        ),
+        "corpus_manifest_sha256": manifest_sha256,
     }
     aggregates: dict[str, Any] = {
         "cases_total": total_cases,
@@ -1251,13 +1342,17 @@ def run_corpus(
         },
         "intervention_required_cases": intervention_count,
         "intervention_rate": intervention_rate,
+        "intervention_rate_ci95": _wilson_interval(intervention_count, total_cases),
         "document_outcomes": document_outcomes,
+        "corpus_composition": corpus_composition,
     }
 
     return {
         "framework_version": FRAMEWORK_VERSION,
         "corpus_version": corpus.version,
         "corpus_has_real_documents": corpus.corpus_has_real_documents,
+        "corpus_manifest_sha256": manifest_sha256,
+        "split": split,
         "parsers": list(parser_names),
         "extractor": extractor,
         "cases": cases_out,
@@ -1273,6 +1368,7 @@ def build_report(
     allow_live: bool = False,
     fixtures_path: str | Path | None = None,
     providers: Mapping[str, OCRProvider] | None = None,
+    split: str | None = None,
 ) -> dict[str, Any]:
     """Alias of :func:`run_corpus` (reads better at call sites)."""
     return run_corpus(
@@ -1282,6 +1378,7 @@ def build_report(
         allow_live=allow_live,
         fixtures_path=fixtures_path,
         providers=providers,
+        split=split,
     )
 
 
@@ -1316,6 +1413,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="stub fixtures JSON file (only with --extractor stub)",
     )
+    parser.add_argument(
+        "--split",
+        choices=["dev", "heldout"],
+        default=None,
+        help="evaluate only cases in this corpus split (dev=tuning, heldout=frozen evaluation)",
+    )
     parser.add_argument("--output", default=None, help="also write the report here")
     args = parser.parse_args(argv)
 
@@ -1326,6 +1429,7 @@ def main(argv: list[str] | None = None) -> int:
             extractor=cast(ExtractorMode, str(args.extractor)),
             allow_live=bool(args.allow_live),
             fixtures_path=str(args.fixtures) if args.fixtures else None,
+            split=str(args.split) if args.split else None,
         )
     except CorpusError as exc:
         sys.stderr.write(f"error: {exc}\n")

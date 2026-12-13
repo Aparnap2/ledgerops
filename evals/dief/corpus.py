@@ -55,7 +55,7 @@ _SHA256_RE: re.Pattern[str] = re.compile(r"^[0-9a-f]{64}$")
 
 _TOP_LEVEL_KEYS: frozenset[str] = frozenset({"version", "cases", "generation_log"})
 _CASE_KEYS: frozenset[str] = frozenset(
-    {"id", "file", "sha256", "source_kind", "gold", "provenance"}
+    {"id", "file", "sha256", "source_kind", "gold", "provenance", "split"}
 )
 _CASE_REQUIRED_KEYS: frozenset[str] = frozenset({"id", "file", "sha256", "source_kind", "gold"})
 _GOLD_KEYS: frozenset[str] = frozenset({"document_type", "critical", "evidence"})
@@ -113,6 +113,7 @@ class CorpusCase:
     gold: GoldLabels
     path: Path
     provenance: dict[str, str] = field(default_factory=dict)
+    split: str | None = None
 
     @property
     def has_real_document(self) -> bool:
@@ -254,6 +255,15 @@ def _parse_case(raw: object, *, index: int, directory: Path) -> CorpusCase:
     if "provenance" in obj:
         provenance = _parse_provenance(obj["provenance"], context=f"case {case_id!r} provenance")
 
+    split: str | None = None
+    if "split" in obj:
+        raw_split = obj["split"]
+        if raw_split not in ("dev", "heldout"):
+            raise CorpusError(
+                f"case {case_id!r}: split must be 'dev' or 'heldout', got {raw_split!r}"
+            )
+        split = str(raw_split)
+
     path = _resolve_case_path(directory, filename=filename, case_id=case_id)
     try:
         content = path.read_bytes()
@@ -274,6 +284,7 @@ def _parse_case(raw: object, *, index: int, directory: Path) -> CorpusCase:
         gold=gold,
         path=path,
         provenance=provenance,
+        split=split,
     )
 
 
