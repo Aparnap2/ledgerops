@@ -9,6 +9,8 @@ make no invoice-accuracy claims (see
 import hashlib
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -328,6 +330,232 @@ def test_stub_extractor_hit_scores_critical_and_runs_validation(
     assert validation["metrics"]["issues_count"] == len(validation["metrics"]["issue_codes"])
     expected_rate = 1.0 if validation["metrics"]["issues_count"] > 0 else 0.0
     assert report["aggregates"]["intervention_rate"] == expected_rate
+
+
+# --- document-level outcomes ----------------------------------------------------
+
+
+def test_document_outcomes_without_extraction_are_zero_not_null(
+    synthetic_corpus: Path,
+) -> None:
+    report = run_corpus(synthetic_corpus, parsers=("tesseract",), extractor="none")
+
+    outcomes = report["aggregates"]["document_outcomes"]
+
+    assert outcomes["cases_total"] == len(report["cases"])
+    # Extraction unavailable for every case: exact zeros, not nulls.
+    assert outcomes["all_critical_correct_pct"] == 0.0
+    assert outcomes["simulated_approved_pct"] == 0.0
+    assert outcomes["simulated_approved_and_exported_pct"] == 0.0
+    assert outcomes["cost_per_approved_document_usd"] is None
+    assert outcomes["blocked_by_validation_pct"] == 0.0
+    assert outcomes["requiring_human_correction_pct"] == 1.0
+    assert outcomes["requiring_human_correction_pct"] == report["aggregates"]["intervention_rate"]
+    assert isinstance(outcomes["median_processing_seconds"], float)
+    assert isinstance(outcomes["p95_processing_seconds"], float)
+    assert outcomes["p95_processing_seconds"] >= outcomes["median_processing_seconds"] >= 0.0
+    # No eligible case (extraction + gold) for any field: null rates, keys present.
+    exact_match = outcomes["critical_field_exact_match"]
+    assert set(exact_match) == {
+        "supplier_name",
+        "supplier_gstin",
+        "invoice_number",
+        "invoice_date",
+        "taxable_value",
+        "grand_total",
+    }
+    assert all(value is None for value in exact_match.values())
+
+
+def test_document_outcomes_stub_hit_hand_computed(tmp_path: Path, synthetic_corpus: Path) -> None:
+    corpus_dir = _copy_corpus(synthetic_corpus, "two-case", tmp_path)
+    manifest = _load_manifest(corpus_dir)
+    manifest["cases"] = manifest["cases"][:2]
+    _write_manifest(corpus_dir, manifest)
+    sha_first = str(manifest["cases"][0]["sha256"])
+    sha_second = str(manifest["cases"][1]["sha256"])
+
+    def evidenced(value: Any) -> dict[str, Any]:
+        return {"value": value, "page": 1, "confidence": "0.9"}
+
+    def money(amount: str) -> dict[str, Any]:
+        return evidenced({"amount": amount, "currency": "INR"})
+
+    def extraction_json(*, invoice_number: str, invoice_date: str, grand_total: str) -> str:
+        return json.dumps(
+            {
+                "supplier_name": evidenced("Acme Supplies"),
+                "supplier_gstin": evidenced("29ABCDE1234F1Z5"),
+                "invoice_number": evidenced(invoice_number),
+                "invoice_date": evidenced(invoice_date),
+                "taxable_value": money("100.00"),
+                "cgst": money("9.00"),
+                "sgst": money("9.00"),
+                "grand_total": money(grand_total),
+                "lines": [
+                    {
+                        "description": "Synthetic services",
+                        "quantity": "1",
+                        "unit_price": {"amount": "100.00", "currency": "INR"},
+                        "taxable_value": {"amount": "100.00", "currency": "INR"},
+                        "tax_rate": "18",
+                        "tax_amount": {"amount": "18.00", "currency": "INR"},
+                        "total_amount": {"amount": "118.00", "currency": "INR"},
+                    }
+                ],
+            }
+        )
+
+    # Case 1 matches its gold (INV-1001 / 2026-12-01 / 118.00) on every
+    # critical field; case 2 matches except grand_total (999.00 vs gold 118.00).
+    fixtures_path = tmp_path / "fixtures.json"
+    fixtures_path.write_text(
+        json.dumps(
+            {
+                sha_first: {
+                    "document_type": "PURCHASE_INVOICE",
+                    "confidence": "0.9",
+                    "extraction_json": extraction_json(
+                        invoice_number="INV-1001", invoice_date="2026-12-01", grand_total="118.00"
+                    ),
+                },
+                sha_second: {
+                    "document_type": "PURCHASE_INVOICE",
+                    "confidence": "0.9",
+                    "extraction_json": extraction_json(
+                        invoice_number="INV-1002", invoice_date="2026-12-02", grand_total="999.00"
+                    ),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_corpus(
+        corpus_dir,
+        parsers=("tesseract",),
+        extractor="stub",
+        fixtures_path=fixtures_path,
+    )
+
+    first = _case_by_id(report, _BORN_DIGITAL_1PAGE)
+    second = _case_by_id(report, "synthetic-born-digital-2page")
+    assert first["stages"]["extraction"]["metrics"]["mismatches"] == []
+    assert second["stages"]["extraction"]["metrics"]["mismatches"] == ["grand_total"]
+    # The stub reports no cost, so cost-per-approved must stay null.
+    assert first["stages"]["extraction"]["metrics"]["cost_usd"] is None
+    assert second["stages"]["extraction"]["metrics"]["cost_usd"] is None
+
+    outcomes = report["aggregates"]["document_outcomes"]
+    assert outcomes["cases_total"] == 2
+    # Hand-computed: exactly one of the two cases is all-critical-correct.
+    assert outcomes["all_critical_correct_pct"] == 0.5
+    assert outcomes["cost_per_approved_document_usd"] is None
+    assert outcomes["requiring_human_correction_pct"] == report["aggregates"]["intervention_rate"]
+
+    def validation_blocked(case: dict[str, Any]) -> bool:
+        validation = case["stages"]["validation"]
+        return validation["status"] == "error" or (
+            validation["status"] == "ok" and validation["metrics"].get("passed") is not True
+        )
+
+    expected_blocked = sum(1 for case in report["cases"] if validation_blocked(case)) / 2
+    assert outcomes["blocked_by_validation_pct"] == expected_blocked
+
+    first_validation = first["stages"]["validation"]
+    assert first_validation["status"] == "ok"
+    expected_approved_pct = (
+        0.5
+        if first_validation["metrics"]["passed"] is True
+        and first_validation["metrics"]["issues_count"] == 0
+        else 0.0
+    )
+    assert outcomes["simulated_approved_pct"] == expected_approved_pct
+    assert outcomes["simulated_approved_and_exported_pct"] == expected_approved_pct
+
+    exact_match = outcomes["critical_field_exact_match"]
+    assert exact_match["grand_total"] == 0.5
+    assert exact_match["invoice_number"] == 1.0
+    assert exact_match["invoice_date"] == 1.0
+    assert exact_match["supplier_name"] == 1.0
+    assert exact_match["supplier_gstin"] == 1.0
+    assert exact_match["taxable_value"] == 1.0
+
+
+# --- corpus intake script -------------------------------------------------------
+
+
+def test_intake_corpus_script_adds_valid_case_and_refuses_duplicate(tmp_path: Path) -> None:
+    corpus_dir = tmp_path / "intake-corpus"
+    source_file = tmp_path / "incoming" / "invoice-1001.pdf"
+    source_file.parent.mkdir(parents=True)
+    content = b"%PDF-1.4\nintake test bytes\n"
+    source_file.write_bytes(content)
+    gold: dict[str, Any] = {
+        "document_type": "PURCHASE_INVOICE",
+        "critical": {"invoice_number": "INV-1001", "grand_total": "118.00"},
+        "evidence": [{"field": "invoice_number", "page": 1, "source_text": "Invoice INV-1001"}],
+    }
+    gold_path = tmp_path / "invoice-1001.gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+
+    repo_root = Path(__file__).resolve().parents[2]
+    # Fixed argv list, shell=False; binary is the test interpreter (trusted).
+    command = [
+        sys.executable,
+        "-m",
+        "scripts.intake_corpus",
+        "--corpus",
+        str(corpus_dir),
+        "--file",
+        str(source_file),
+        "--id",
+        "real-1001",
+        "--source-kind",
+        "real-born-digital",
+        "--gold",
+        str(gold_path),
+        "--source",
+        "Example Accounting Ltd",
+        "--permission-basis",
+        "customer consent 2026-12",
+        "--redaction-status",
+        "redacted",
+    ]
+    completed = subprocess.run(  # noqa: S603
+        command, cwd=repo_root, capture_output=True, text=True, check=False, shell=False
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    entry: dict[str, Any] = json.loads(completed.stdout)
+    expected_sha256 = hashlib.sha256(content).hexdigest()
+    assert entry["id"] == "real-1001"
+    assert entry["file"] == "invoice-1001.pdf"
+    assert entry["sha256"] == expected_sha256
+    assert entry["source_kind"] == "real-born-digital"
+    assert entry["gold"] == gold
+    assert entry["provenance"] == {
+        "source": "Example Accounting Ltd",
+        "permission_basis": "customer consent 2026-12",
+        "redaction_status": "redacted",
+    }
+    assert (corpus_dir / "invoice-1001.pdf").read_bytes() == content
+    assert _load_manifest(corpus_dir)["cases"] == [entry]
+
+    corpus = load_corpus(corpus_dir)
+    assert [case.id for case in corpus.cases] == ["real-1001"]
+    assert corpus.cases[0].sha256 == expected_sha256
+    assert corpus.cases[0].provenance["permission_basis"] == "customer consent 2026-12"
+    assert corpus.corpus_has_real_documents is True
+
+    manifest_before = (corpus_dir / "manifest.json").read_text(encoding="utf-8")
+    duplicate = subprocess.run(  # noqa: S603
+        command, cwd=repo_root, capture_output=True, text=True, check=False, shell=False
+    )
+
+    assert duplicate.returncode != 0
+    assert "already exists" in duplicate.stderr
+    assert (corpus_dir / "manifest.json").read_text(encoding="utf-8") == manifest_before
 
 
 def test_garbage_bytes_record_parse_error_and_report_is_produced(

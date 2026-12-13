@@ -485,6 +485,40 @@ def _percentile(values: Sequence[int], percentile: float) -> int | None:
     return ordered[max(rank, 1) - 1]
 
 
+def _fraction(count: int, total: int) -> float | None:
+    """Fraction ``count/total``, or None only when ``total`` is zero.
+
+    Despite the ``*_pct`` key names in ``document_outcomes``, DIEF reports
+    fractions in ``[0, 1]`` (consistent with the pre-existing
+    ``intervention_rate``). A zero numerator over a non-zero total is exactly
+    ``0.0`` — e.g. when extraction was unavailable for every case,
+    ``all_critical_correct_pct`` and the simulated-approved fractions are
+    ``0.0``, not null. Null is reserved for the (loader-unreachable) empty
+    corpus, where no denominator exists at all.
+    """
+    return (count / total) if total else None
+
+
+def _case_processing_ms(stages: Mapping[str, Mapping[str, Any]]) -> int:
+    """Per-case processing time: sum of executed stages' ``latency_ms``.
+
+    Stages that were skipped or carry no latency contribute zero. The
+    ``parse:<parser>`` / ``ocr:<parser>`` pair shares a single adapter
+    execution and its latency (see the stage table in
+    ``docs/DOCUMENT_INTELLIGENCE_EVALUATION.md``), so the ``ocr:`` record is
+    not counted again when its ``parse:`` counterpart is present — counting
+    both would double-count one execution.
+    """
+    total_ms = 0
+    for stage_name, record in stages.items():
+        if stage_name.startswith("ocr:") and f"parse:{stage_name.removeprefix('ocr:')}" in stages:
+            continue
+        latency_ms = record.get("latency_ms")
+        if isinstance(latency_ms, int) and not isinstance(latency_ms, bool):
+            total_ms += latency_ms
+    return total_ms
+
+
 def _prf(tp: int, fp: int, fn: int) -> tuple[float | None, float | None, float | None]:
     """Precision/recall/F1 from TP/FP/FN counts (None on zero denominators)."""
     precision = (tp / (tp + fp)) if (tp + fp) else None
@@ -512,6 +546,26 @@ def run_corpus(
     ``CorpusError`` propagates for an invalid corpus (the CLI maps it to
     exit 2). Per-case stage failures are recorded in the report, never
     raised. ``providers`` is a test seam mapping parser names to adapters.
+
+    The aggregates carry a ``document_outcomes`` block. **Every ``*_pct``
+    value there is a fraction in ``[0, 1]``**, not a percentage — the names
+    are kept for readability and the semantics match the pre-existing
+    ``intervention_rate`` (``requiring_human_correction_pct`` is that same
+    rate, also kept under its original key). Denominators are ``cases_total``
+    for every fraction except ``critical_field_exact_match``, whose
+    denominator is per-field (cases with an extraction and gold for that
+    field). When extraction was unavailable for every case, the
+    all-critical-correct and simulated-approved fractions are ``0.0`` (not
+    null) and the per-field rates are null. The ``simulated_*`` keys are
+    **SIMULATED**: DIEF is an offline harness and executes no approval or
+    export — a case counts as simulated-approved when extraction was
+    available, validation passed (no validation issues), and every gold
+    critical field matched exactly; ``simulated_approved_and_exported_pct``
+    counts that same set because export would be deterministic from the
+    approved snapshot. ``cost_per_approved_document_usd`` is the total
+    extraction cost reported by providers (Decimal sum over all cases that
+    reported ``cost_usd``) divided by the simulated-approved count, and is
+    null when that count is zero or no case reported any cost.
     """
     if extractor not in _EXTRACTOR_MODES:
         raise ValueError(
@@ -543,13 +597,27 @@ def run_corpus(
 
     # Per-field extraction counters (TP/FP/FN), seeded with every gold field.
     field_counts: dict[str, dict[str, int]] = {}
+    # Document-level outcome counters (see the ``document_outcomes``
+    # aggregate built after the loop). ``critical_exact_*`` are seeded with
+    # every gold field so a field with no eligible case reports null, not
+    # an absent key.
+    critical_exact_eligible: dict[str, int] = {}
+    critical_exact_matches: dict[str, int] = {}
     for case in corpus.cases:
         for field_name in case.gold.critical:
             field_counts.setdefault(field_name, {"tp": 0, "fp": 0, "fn": 0})
+            critical_exact_eligible.setdefault(field_name, 0)
+            critical_exact_matches.setdefault(field_name, 0)
 
     cases_out: list[dict[str, Any]] = []
     cases_with_extraction = 0
     intervention_count = 0
+    all_critical_correct_count = 0
+    blocked_by_validation_count = 0
+    simulated_approved_count = 0
+    extraction_cost_total = Decimal("0")
+    extraction_cost_reported = False
+    per_case_processing_ms: list[int] = []
 
     for case in corpus.cases:
         stages: dict[str, dict[str, Any]] = {}
@@ -938,6 +1006,11 @@ def run_corpus(
                         )
                         correct = pred_present and predicted_map.get(field_name) == gold_canonical
                         critical_matches[field_name] = bool(correct)
+                        # Eligible for exact-match: extraction present (we are
+                        # in the success branch) and gold exists for the field.
+                        critical_exact_eligible[field_name] += 1
+                        if correct:
+                            critical_exact_matches[field_name] += 1
                         if not correct:
                             critical_mismatches.append(field_name)
                     else:
@@ -955,6 +1028,10 @@ def run_corpus(
                 else:
                     ex_transformation = bundle.transformation_version
                 output_latency = ex_output.latency_ms
+                reported_cost: Decimal | None = ex_output.cost_usd
+                if reported_cost is not None:
+                    extraction_cost_total += reported_cost
+                    extraction_cost_reported = True
                 stages["extraction"] = StageRecord(
                     stage="extraction",
                     status="ok",
@@ -983,6 +1060,8 @@ def run_corpus(
         # --- validation (pure rules, only with an extraction) -------------
         validation_issues = 0
         validation_failed = False
+        validation_ran = False
+        validation_passed = False
         validation_output_sha: str | None = None
         if extraction_obj is not None and extraction_present:
             val_started = time.perf_counter()
@@ -995,6 +1074,7 @@ def run_corpus(
                 val_result = validation_engine.run(ctx)
             except Exception as exc:  # recorded per-case, never raised
                 validation_failed = True
+                validation_ran = True
                 stages["validation"] = StageRecord(
                     stage="validation",
                     status="error",
@@ -1005,7 +1085,12 @@ def run_corpus(
                     error=_error_text(exc),
                 ).to_dict()
             else:
+                validation_ran = True
                 validation_issues = len(val_result.issues)
+                # The engine sets ``passed`` iff there are no issues, so
+                # requiring both is equivalent today and fail-closed if a
+                # future ruleset ever separates the two.
+                validation_passed = bool(val_result.passed) and validation_issues == 0
                 validation_output_sha = _sha256_bytes(val_result.model_dump_json().encode())
                 stages["validation"] = StageRecord(
                     stage="validation",
@@ -1028,6 +1113,21 @@ def run_corpus(
                 input_sha256=case.sha256,
                 transformation_version=RULESET_VERSION,
             ).to_dict()
+
+        # --- document-level outcome (derived from the records above) -------
+        # All-critical-correct requires an extraction and every gold critical
+        # field matching (``critical_mismatches`` is empty only then; with no
+        # gold critical fields it is vacuously true for an extracted case).
+        # Blocked by validation means the stage ran (ok or error) and did not
+        # pass. Simulated approval additionally requires validation to have
+        # passed; no approval/export is executed by DIEF (see docstring).
+        all_critical_correct = extraction_present and not critical_mismatches
+        if all_critical_correct:
+            all_critical_correct_count += 1
+        if validation_ran and not validation_passed:
+            blocked_by_validation_count += 1
+        if all_critical_correct and validation_passed:
+            simulated_approved_count += 1
 
         # --- human intervention (derived, never executed) -----------------
         reasons: list[str] = []
@@ -1052,6 +1152,7 @@ def run_corpus(
             transformation_version="dief-human-intervention/v1 (derived)",
             metrics={"required": intervention_required, "reasons": reasons},
         ).to_dict()
+        per_case_processing_ms.append(_case_processing_ms(stages))
 
         cases_out.append(
             {
@@ -1107,6 +1208,38 @@ def run_corpus(
         }
 
     total_cases = len(cases_out)
+    intervention_rate: float | None = (intervention_count / total_cases) if total_cases else None
+    median_processing_ms = _percentile(per_case_processing_ms, 50)
+    p95_processing_ms = _percentile(per_case_processing_ms, 95)
+    cost_per_approved_document_usd: str | None = (
+        str(extraction_cost_total / simulated_approved_count)
+        if simulated_approved_count and extraction_cost_reported
+        else None
+    )
+    # ``*_pct`` keys are fractions in [0, 1] (see ``_fraction``); denominators
+    # are ``cases_total`` except per-field exact-match (eligible cases).
+    # ``simulated_*`` are SIMULATED — no approval/export runs in DIEF; export
+    # would be deterministic from the approved snapshot, so both keys count
+    # the same simulated-approved set.
+    document_outcomes: dict[str, Any] = {
+        "cases_total": total_cases,
+        "all_critical_correct_pct": _fraction(all_critical_correct_count, total_cases),
+        "requiring_human_correction_pct": intervention_rate,
+        "blocked_by_validation_pct": _fraction(blocked_by_validation_count, total_cases),
+        "simulated_approved_pct": _fraction(simulated_approved_count, total_cases),
+        "simulated_approved_and_exported_pct": _fraction(simulated_approved_count, total_cases),
+        "median_processing_seconds": (
+            (median_processing_ms / 1000) if median_processing_ms is not None else None
+        ),
+        "p95_processing_seconds": (p95_processing_ms / 1000)
+        if p95_processing_ms is not None
+        else None,
+        "cost_per_approved_document_usd": cost_per_approved_document_usd,
+        "critical_field_exact_match": {
+            field_name: ((critical_exact_matches[field_name] / eligible) if eligible else None)
+            for field_name, eligible in sorted(critical_exact_eligible.items())
+        },
+    }
     aggregates: dict[str, Any] = {
         "cases_total": total_cases,
         "per_parser": per_parser,
@@ -1117,7 +1250,8 @@ def run_corpus(
             "per_field": per_field,
         },
         "intervention_required_cases": intervention_count,
-        "intervention_rate": (intervention_count / total_cases) if total_cases else None,
+        "intervention_rate": intervention_rate,
+        "document_outcomes": document_outcomes,
     }
 
     return {

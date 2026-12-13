@@ -15,7 +15,13 @@ Corpus directory layout::
                 "gold": {"document_type": "PURCHASE_INVOICE" | null,
                          "critical": {"invoice_number": "INV-1001", ...},
                          "evidence": [{"field": "invoice_number", "page": 1,
-                                       "source_text": "Invoice INV-1001"}]}}]}
+                                       "source_text": "Invoice INV-1001"}]},
+                "provenance": {"source": "...", "permission_basis": "..."}}]}
+
+An optional per-case ``"provenance"`` object (string keys and values, e.g.
+``source`` / ``permission_basis`` / ``redaction_status`` written by
+``scripts/intake_corpus.py``) is passed through to
+:class:`CorpusCase` additively; cases without it load with an empty dict.
 
 An optional top-level ``"generation_log": ["..."]`` records how a generated
 (synthetic) corpus was produced; the synthetic generator writes it and the
@@ -48,7 +54,10 @@ __all__ = [
 _SHA256_RE: re.Pattern[str] = re.compile(r"^[0-9a-f]{64}$")
 
 _TOP_LEVEL_KEYS: frozenset[str] = frozenset({"version", "cases", "generation_log"})
-_CASE_KEYS: frozenset[str] = frozenset({"id", "file", "sha256", "source_kind", "gold"})
+_CASE_KEYS: frozenset[str] = frozenset(
+    {"id", "file", "sha256", "source_kind", "gold", "provenance"}
+)
+_CASE_REQUIRED_KEYS: frozenset[str] = frozenset({"id", "file", "sha256", "source_kind", "gold"})
 _GOLD_KEYS: frozenset[str] = frozenset({"document_type", "critical", "evidence"})
 _EVIDENCE_KEYS: frozenset[str] = frozenset({"field", "page", "source_text"})
 
@@ -90,7 +99,12 @@ class GoldLabels:
 
 @dataclass(frozen=True)
 class CorpusCase:
-    """One corpus case: identity, pinning digest, provenance, and gold."""
+    """One corpus case: identity, pinning digest, provenance, and gold.
+
+    ``provenance`` is the optional additive manifest passthrough (string
+    metadata such as source organisation, permission basis, and redaction
+    status); it defaults to empty for cases written before it existed.
+    """
 
     id: str
     file: str
@@ -98,6 +112,7 @@ class CorpusCase:
     source_kind: SourceKind
     gold: GoldLabels
     path: Path
+    provenance: dict[str, str] = field(default_factory=dict)
 
     @property
     def has_real_document(self) -> bool:
@@ -190,6 +205,19 @@ def _parse_gold(raw: object, *, context: str) -> GoldLabels:
     return GoldLabels(document_type=document_type, critical=critical, evidence=tuple(evidence))
 
 
+def _parse_provenance(raw: object, *, context: str) -> dict[str, str]:
+    """Validate the optional provenance passthrough: a string->string object."""
+    obj = _require_object(raw, context=context)
+    provenance: dict[str, str] = {}
+    for key, value in obj.items():
+        if not isinstance(key, str) or not key:
+            raise CorpusError(f"{context} has a non-string or empty key")
+        if not isinstance(value, str):
+            raise CorpusError(f"{context}.{key} must be a string, got {type(value).__name__}")
+        provenance[key] = value
+    return provenance
+
+
 def _resolve_case_path(directory: Path, *, filename: str, case_id: str) -> Path:
     """Resolve a case file inside the corpus directory (no escape)."""
     candidate = (directory / filename).resolve()
@@ -202,7 +230,9 @@ def _resolve_case_path(directory: Path, *, filename: str, case_id: str) -> Path:
 def _parse_case(raw: object, *, index: int, directory: Path) -> CorpusCase:
     context = f"cases[{index}]"
     obj = _require_object(raw, context=context)
-    _reject_unknown_or_missing(obj, allowed=_CASE_KEYS, context=context)
+    _reject_unknown_or_missing(
+        obj, allowed=_CASE_KEYS, required=_CASE_REQUIRED_KEYS, context=context
+    )
 
     case_id = _require_non_empty_str(obj["id"], context=f"{context}.id")
     filename = _require_non_empty_str(obj["file"], context=f"{context}.file")
@@ -219,6 +249,10 @@ def _parse_case(raw: object, *, index: int, directory: Path) -> CorpusCase:
         raise CorpusError(f"case {case_id!r}: unknown source_kind {kind_raw!r}") from exc
 
     gold = _parse_gold(obj["gold"], context=f"case {case_id!r} gold")
+
+    provenance: dict[str, str] = {}
+    if "provenance" in obj:
+        provenance = _parse_provenance(obj["provenance"], context=f"case {case_id!r} provenance")
 
     path = _resolve_case_path(directory, filename=filename, case_id=case_id)
     try:
@@ -239,6 +273,7 @@ def _parse_case(raw: object, *, index: int, directory: Path) -> CorpusCase:
         source_kind=source_kind,
         gold=gold,
         path=path,
+        provenance=provenance,
     )
 
 

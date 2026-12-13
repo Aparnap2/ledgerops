@@ -66,6 +66,33 @@ gold field that is missing or wrong is FN. Precision/recall/F1 are derived
 from those counts and are `null` when a denominator is zero (e.g. no
 extraction was requested at all) — never fabricated zeros.
 
+### Document-level outcomes (`aggregates.document_outcomes`)
+
+Alongside the per-stage and per-field aggregates, every report carries a
+`document_outcomes` block summarising whole-document results:
+
+| Key | Meaning |
+| --- | --- |
+| `cases_total` | Corpus cases in the run |
+| `all_critical_correct_pct` | Fraction of cases where extraction was available **and** every `gold.critical` field matched exactly (money-like values compared Decimal-normalized) |
+| `requiring_human_correction_pct` | The existing intervention rate, also kept as `intervention_rate` for backward compatibility |
+| `blocked_by_validation_pct` | Fraction of cases where the validation stage ran and did not pass |
+| `simulated_approved_pct` | Fraction simulated-approved: extraction available, validation passed (no validation issues), and all critical fields correct |
+| `simulated_approved_and_exported_pct` | Same simulated-approved set — export is deterministic from the approved snapshot, so no separate export step exists to measure |
+| `median_processing_seconds` / `p95_processing_seconds` | Nearest-rank median / p95 (`ceil(0.95·n)`) of per-case processing time: the sum of executed stages' `latency_ms` ÷ 1000 (the `parse:<parser>`/`ocr:<parser>` pair shares one adapter execution and is counted once) |
+| `cost_per_approved_document_usd` | Total reported extraction cost (Decimal sum of `cost_usd` over every case that reported one) ÷ simulated-approved count, as a string; `null` when the approved count is zero or no case reported cost |
+| `critical_field_exact_match` | Per-field exact-match fraction over cases with an extraction and gold for that field |
+
+Despite the `_pct` suffix, **all of these are fractions in `[0, 1]`**, consistent
+with `intervention_rate` semantics. Denominators are `cases_total` for every
+fraction except `critical_field_exact_match` (per-field eligible cases).
+When extraction is unavailable for every case, `all_critical_correct_pct` and
+both simulated fractions are `0.0` (not `null`), cost is `null`, and per-field
+rates are `null`; percentile fields are `null` only for an empty sample. The
+`simulated_*` keys are **simulated**: DIEF is an offline harness and executes
+no approval or export — it only predicts, from the recorded extraction and
+validation stages, which documents would have been approved.
+
 ## Corpus format
 
 A corpus is a directory with `manifest.json` and the files it pins:
@@ -114,6 +141,50 @@ The representative corpus is built by adding cases, not by changing code:
 4. Run DIEF; reports will show `corpus_has_real_documents: true`, which is
    the precondition for quoting any accuracy number at all.
 
+### Corpus intake requirements
+
+Real cases enter a corpus only through permissioned intake, recorded per
+case in the manifest's optional `provenance` object (string metadata passed
+through by the loader; written by `scripts/intake_corpus.py`):
+
+- `source` — the source organisation the document came from;
+- `permission_basis` — why LedgerOps is permitted to store and evaluate on
+  this document (e.g. customer consent, contract, internal test tenant);
+- `redaction_status` — PII/redaction state of the stored bytes (e.g.
+  `redacted`, `synthetic-fake-data`, `not-assessed`); unredacted real PII is
+  never committed to this repository;
+- scanned vs born-digital, captured immutably by `source_kind`
+  (`real-scan` vs `real-born-digital`), plus the SHA-256 of the bytes at
+  intake, which the loader verifies on every run.
+
+Intake rules:
+
+- Use `scripts/intake_corpus.py` (below) rather than editing manifests by
+  hand: it refuses an existing case id, refuses a destination file whose
+  bytes differ, and validates the corpus with the loader before the intake
+  stands (rolling back otherwise).
+- The corpus must meet diversity targets before any threshold verdict is
+  quoted: enough distinct vendors/suppliers and document types/layouts that
+  no single vendor or layout dominates, both `real-scan` and
+  `real-born-digital` represented where production sees both, and
+  multi-page cases included. A corpus that is one vendor's template in many
+  copies is plumbing evidence however it is labelled.
+- **`synthetic-rendered` vs `real-*` is immutable.** A synthetic-rendered
+  case is generated plumbing (the synthetic generator's own rendering of its
+  own gold) and may never be relabelled `real-*`; a real document may never
+  be downgraded to `synthetic-rendered` to make a run look clean. Reports
+  carry `corpus_has_real_documents` precisely so the distinction survives
+  into every quoted number.
+
+```bash
+uv run python -m scripts.intake_corpus \
+  --corpus /path/to/corpus --file /path/to/invoice.pdf --id real-0001 \
+  --source-kind real-scan --gold /path/to/real-0001.gold.json \
+  --source "Example Accounting Ltd" \
+  --permission-basis "customer consent 2026-11, contract §4" \
+  --redaction-status redacted
+```
+
 ## How to run
 
 ```bash
@@ -154,7 +225,9 @@ source_kind, stages: {"ingest", "parse:<parser>", "ocr:<parser>",
 "extraction", "validation", "human_intervention"}}], aggregates:
 {per_parser: {<parser>: {errors_by_class, evidence rates, latency_p50/p95,
 page/item totals}}, extraction: {mode, cases_with_extraction, per_field
-TP/FP/FN + precision/recall/F1}, intervention_rate}}`.
+TP/FP/FN + precision/recall/F1}, intervention_rate, document_outcomes:
+{...}}}` — see "Document-level outcomes" above for the `document_outcomes`
+keys and their fraction semantics.
 
 ## Adoption gates
 
@@ -188,6 +261,56 @@ then, treat every DIEF result as plumbing verification:
    `unknown`), a produced report, and required human intervention — never
    a crash, a silent empty success, or a fabricated metric.
 
+## Frozen acceptance thresholds (frozen 2026-12-12, pre-corpus)
+
+These thresholds were frozen on **2026-12-12, before any real corpus
+existed**, so they cannot have been tuned to corpus results. They are
+evaluated against `document_outcomes` and the per-parser/per-field
+aggregates of a DIEF run over a representative real corpus (see "Corpus
+intake requirements"); synthetic-only runs can never pass them.
+
+| Metric (report key) | Threshold |
+| --- | --- |
+| `invoice_number` exact-match (`critical_field_exact_match`) | ≥ 0.95 |
+| `grand_total` exact-match (`critical_field_exact_match`) | ≥ 0.95 |
+| `invoice_date` exact-match | ≥ 0.90 |
+| `supplier_gstin` / GSTIN exact-match | ≥ 0.90 |
+| `taxable_value` exact-match | ≥ 0.90 |
+| Tax components (`cgst`, `sgst`, `igst`/`tax_amount`) exact-match, each | ≥ 0.90 |
+| Document-level all-critical-correct (`all_critical_correct_pct`) | ≥ 0.85 |
+| Evidence page-match rate (`page_match_rate`) | ≥ 0.95 |
+| Bbox localization mean-IoU on evidenced fields | ≥ 0.50 |
+| Human intervention rate (`requiring_human_correction_pct` / `intervention_rate`) | ≤ 0.40 |
+| Blocked by validation (`blocked_by_validation_pct`) | ≤ 0.25 |
+| p95 end-to-end processing (`p95_processing_seconds`) | ≤ 120 s/document |
+| Cost per approved document (`cost_per_approved_document_usd`) | ≤ USD 0.05 |
+
+Notes on individual rows:
+
+- Exact-match fields are the per-field fractions in
+  `critical_field_exact_match` (money-like values compared
+  Decimal-normalized, dates by ISO value). "Tax components" means each of
+  `cgst`, `sgst`, and `igst` (or `tax_amount` where a corpus uses it) must
+  meet 0.90 individually, not on average.
+- **Bbox localization (extension needed):** mean IoU is computed from the
+  predicted item bbox vs the gold box for evidenced fields, where the
+  corpus provides gold boxes. The corpus format currently stores only
+  evidence `source_text` (plus page), so gold boxes must be added to the
+  manifest/gold schema before this row can be measured; until then it is
+  unmeasured, not passed. DIEF already records `items_with_bbox` per parser.
+- **Cost per approved document is tunable**: the USD 0.05 figure is a
+  starting budget, flagged as tunable with a dated amendment (below) whose
+  rationale is recorded — e.g. a provider price change — rather than a
+  permanent constant.
+
+**Amendment rule:** thresholds change only by a dated amendment recorded in
+this section together with a founder sign-off note (`amended YYYY-MM-DD:
+<change> — <rationale> — founder sign-off: <name>`), and **never after
+seeing corpus results for the same corpus version**. Results seen first,
+thresholds moved second, is tuning to the test and invalidates the frozen
+comparison; a threshold change applies only to corpus versions frozen
+after the amendment.
+
 ## Files
 
 | File | Role |
@@ -197,4 +320,5 @@ then, treat every DIEF result as plumbing verification:
 | `evals/dief/synthetic.py` | deterministic synthetic corpus generator (plumbing only) |
 | `evals/dief/runner.py` | stage-by-stage runner + report aggregation |
 | `evals/dief/run.py` | `python -m evals.dief.run` CLI shim |
+| `scripts/intake_corpus.py` | permissioned intake of one real document into a corpus (provenance + gold, loader-validated) |
 | `tests/unit/test_dief.py` | loader, runner, exit-code, and failure-recording tests |
