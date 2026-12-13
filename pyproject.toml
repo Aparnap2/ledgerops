@@ -28,6 +28,11 @@ dependencies = [
   "prometheus-client>=0.26.0",
 ]
 
+[project.optional-dependencies]
+liteparse = [
+    "liteparse>=2.23.4",
+]
+
 [dependency-groups]
 dev = [
   "pytest>=8.3",

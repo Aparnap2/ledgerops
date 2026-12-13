@@ -421,7 +421,7 @@ class OpenRouterExtractor:
             "No prose or markdown."
         )
         try:
-            content_parts, _pages = self._content_parts(
+            content_parts, _pages, _ocr_parser, _ocr_version, _ocr_sha = self._content_parts(
                 prompt=prompt,
                 content=content,
                 mime_type=mime_type,
@@ -506,7 +506,7 @@ class OpenRouterExtractor:
         # itself never enters the prompt.
         mime_type = _infer_mime_type(filename=filename, content=content)
         try:
-            content_parts, pages = self._content_parts(
+            content_parts, pages, ocr_parser, ocr_version, ocr_sha = self._content_parts(
                 prompt=prompt,
                 content=content,
                 mime_type=mime_type,
@@ -538,6 +538,9 @@ class OpenRouterExtractor:
                 model_name=self._model,
                 prompt_version=_PROMPT_VERSION,
                 schema_version=SCHEMA_VERSION,
+                ocr_parser=ocr_parser,
+                ocr_parser_version=ocr_version,
+                ocr_output_sha256=ocr_sha,
             )
             return ExtractionOutput(
                 extraction=extraction,
@@ -572,23 +575,32 @@ class OpenRouterExtractor:
         content: bytes,
         mime_type: str,
         paginate_pdf: bool,
-    ) -> tuple[list[dict[str, Any]], dict[int, str] | None]:
+    ) -> tuple[list[dict[str, Any]], dict[int, str] | None, str | None, str | None, str | None]:
         """Vision part for images; OCR/decoded text prompt otherwise.
 
-        Returns the message parts plus per-page OCR text (extract only
-        consumes it, for evidence verification). PDFs never fall back to
-        decoded bytes: without an OCR provider they are an output error.
+        Returns the message parts, per-page OCR text (extract only
+        consumes it, for evidence verification), and the OCR parser
+        provenance triple (parser name/version/output sha256) from the
+        PDF OCR path only — image and decoded-text paths carry Nones.
+        PDFs never fall back to decoded bytes: without an OCR provider
+        they are an output error.
         """
         normalized = _normalize_mime(mime_type)
         if normalized.startswith("image/"):
             if len(content) > _IMAGE_BYTE_LIMIT:
                 raise ProviderOutputError("openrouter image content exceeds 8MB limit")
-            return [_text_part(prompt), _image_part(normalized, content)], None
+            return [_text_part(prompt), _image_part(normalized, content)], None, None, None, None
         pages: dict[int, str] | None = None
+        ocr_parser: str | None = None
+        ocr_parser_version: str | None = None
+        ocr_output_sha256: str | None = None
         if normalized == "application/pdf":
             if self._ocr_provider is None:
                 raise ProviderOutputError("openrouter PDF content requires an OCR provider")
             ocr_result = self._ocr_provider.extract_text(content=content, mime_type=normalized)
+            ocr_parser = ocr_result.parser_name
+            ocr_parser_version = ocr_result.parser_version
+            ocr_output_sha256 = ocr_result.output_sha256
             pages = {page.page_number: page.text for page in ocr_result.pages}
             if paginate_pdf:
                 if not any(page.text.strip() for page in ocr_result.pages):
@@ -606,7 +618,13 @@ class OpenRouterExtractor:
             text = _decoded_prefix(content)
         if not text.strip():
             raise ProviderOutputError("openrouter document text was empty")
-        return [_text_part(f"{prompt}\n\n<document>\n{text}\n</document>")], pages
+        return (
+            [_text_part(f"{prompt}\n\n<document>\n{text}\n</document>")],
+            pages,
+            ocr_parser,
+            ocr_parser_version,
+            ocr_output_sha256,
+        )
 
     def _chat_completion(
         self, *, content_parts: list[dict[str, Any]], op_started: float | None = None

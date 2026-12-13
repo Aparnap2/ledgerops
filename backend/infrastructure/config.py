@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     model_name: str = ""  # env MODEL_NAME; required when ai_provider=openrouter
     ai_timeout_seconds: int = 60
+    # OCR provider for the openrouter PDF path. Default stays tesseract;
+    # liteparse is an opt-in spike (see docs/LITEPARSE_SPIKE.md).
+    ocr_provider: Literal["tesseract", "liteparse"] = "tesseract"
+    liteparse_backend: Literal["tesseract", "ocria-nano"] = "tesseract"
     imap_host: str | None = None
     imap_port: int = 993
     imap_username: str | None = None

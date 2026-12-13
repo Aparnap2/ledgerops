@@ -7,10 +7,12 @@ processing worker, so provider selection lives in exactly one place:
   fixture-backed stub, preserving pre-Gate-V behaviour (fixtures are loaded
   from ``settings.extraction_fixture_path``).
 * ``"openrouter"`` — :class:`OpenRouterExtractor` wired with the settingsful
-  API key/model/base URL and a default :class:`TesseractOCRProvider`. The
-  adapter module is imported lazily, inside this branch only, so stub-only
-  deployments (and tests that patch this factory) never depend on the real
-  provider module being importable.
+  API key/model/base URL and the OCR provider selected by
+  ``OCR_PROVIDER`` (default :class:`TesseractOCRProvider`; the opt-in
+  LiteParse spike when ``ocr_provider="liteparse"``). The adapter module
+  is imported lazily, inside this branch only, so stub-only deployments
+  (and tests that patch this factory) never depend on the real provider
+  module being importable.
 * anything else — :class:`RuntimeError`, fail fast at construction rather
   than silently falling back to a provider nobody asked for.
 
@@ -26,8 +28,13 @@ import shutil
 import httpx
 
 from backend.infrastructure.ai import stub
+from backend.infrastructure.ai.ocr.liteparse_adapter import LiteParseOCRAdapter
 from backend.infrastructure.ai.ocr.tesseract import TesseractOCRProvider
-from backend.infrastructure.ai.protocols import DocumentExtractor, ProviderConfigError
+from backend.infrastructure.ai.protocols import (
+    DocumentExtractor,
+    OCRProvider,
+    ProviderConfigError,
+)
 from backend.infrastructure.config import Settings
 
 __all__ = ["extractor_from_settings"]
@@ -38,6 +45,24 @@ def _tesseract_ocr_provider() -> TesseractOCRProvider:
     if shutil.which("tesseract") is None or shutil.which("pdftoppm") is None:
         raise ProviderConfigError("tesseract and pdftoppm binaries are required for OpenRouter OCR")
     return TesseractOCRProvider()
+
+
+def _ocr_provider_from_settings(settings: Settings) -> OCRProvider:
+    """Build the OCR provider selected by ``settings.ocr_provider``.
+
+    Matching is case-insensitive and ignores surrounding whitespace (the
+    settings type is a ``Literal``, but stay defensive against values
+    smuggled past validation). ``"tesseract"`` (the default) preserves the
+    existing provider and its missing-binary errors; ``"liteparse"``
+    builds the opt-in LiteParse adapter — construction imports nothing, so
+    a missing optional package only fails at first parse.
+    """
+    provider = str(settings.ocr_provider).strip().lower()
+    if provider == "liteparse":
+        return LiteParseOCRAdapter(backend=settings.liteparse_backend)
+    if provider == "tesseract":
+        return _tesseract_ocr_provider()
+    raise ProviderConfigError(f"unknown OCR_PROVIDER: {provider!r}")
 
 
 def extractor_from_settings(
@@ -78,7 +103,7 @@ def extractor_from_settings(
             api_key=api_key,
             model=settings.model_name,
             base_url=settings.openrouter_base_url,
-            ocr_provider=_tesseract_ocr_provider(),
+            ocr_provider=_ocr_provider_from_settings(settings),
             http_client=http_client,
             # Celery owns retries; the adapter makes exactly one attempt.
             max_retries=0,
