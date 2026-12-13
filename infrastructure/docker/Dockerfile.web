@@ -1,0 +1,46 @@
+# LedgerOps web image (Next.js production build). Build from the repo root:
+#   docker build -f infrastructure/docker/Dockerfile.web \
+#     --build-arg NEXT_PUBLIC_API_BASE_URL=https://<public-api-origin> \
+#     -t ledgerops-web .
+# NEXT_PUBLIC_* values are inlined into the browser bundle AT BUILD TIME, so
+# the public API origin must be supplied as a build arg per environment —
+# changing it later requires a rebuild, not a restart.
+#
+# Template-grade pinning: pin base-image digests before any production use
+# (see docs/DEPLOYMENT_CI.md, "Known gaps").
+
+FROM node:22-alpine AS builder
+
+# pnpm version is pinned by the root package.json "packageManager" field.
+RUN npm install -g pnpm@12.11.2
+
+WORKDIR /app
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY apps/web/package.json ./apps/web/package.json
+RUN pnpm install --frozen-lockfile
+
+COPY apps/web ./apps/web
+
+ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
+    NEXT_TELEMETRY_DISABLED=1
+
+RUN pnpm -C apps/web build
+
+FROM node:22-alpine AS runner
+
+WORKDIR /app
+
+# Copy the whole workspace: apps/web/node_modules symlinks into the root
+# store, so copying apps/web alone would break them. next.config.ts does not
+# set output: "standalone", so the runtime needs .next + node_modules.
+COPY --from=builder --chown=node:node /app ./
+
+USER node
+
+WORKDIR /app/apps/web
+
+EXPOSE 3000
+
+CMD ["./node_modules/.bin/next", "start", "--port", "3000"]

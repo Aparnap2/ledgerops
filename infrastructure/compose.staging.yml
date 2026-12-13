@@ -1,0 +1,216 @@
+# Staging deployment template, based on the local docker-compose.yml.
+# DO NOT reuse the local file's throwaway credential defaults here: every
+# secret is interpolated from the host-only env file and required (`:?`), so
+# `docker compose config` fails instead of silently deploying a default.
+#
+# Usage (on the staging host, from the repo root):
+#   cp infrastructure/env.staging.example .env.staging   # then fill in real values; never commit .env.staging
+#   docker compose --env-file .env.staging -f infrastructure/compose.staging.yml build
+#   docker compose --env-file .env.staging -f infrastructure/compose.staging.yml run --rm migrate
+#   docker compose --env-file .env.staging -f infrastructure/compose.staging.yml up -d
+#
+# IMAGE_TAG (defaults to "staging") tags the app images immutably; the deploy
+# job in .github/workflows/ci.yml sets it to the git SHA being deployed.
+# Known template gap: rustfs/rustfs:latest, mockoon/cli:latest and
+# alpine:latest are inherited from docker-compose.yml — pin digests before
+# calling any of this production (see docs/DEPLOYMENT_CI.md).
+
+name: ledgerops-staging
+
+x-app-environment: &app-environment
+  ENVIRONMENT: ${ENVIRONMENT:-staging}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required, see env.staging.example}
+  DATABASE_URL_SYNC: ${DATABASE_URL_SYNC:?DATABASE_URL_SYNC is required, see env.staging.example}
+  APP_DATABASE_USER: ${APP_DATABASE_USER:-ledgerops_app}
+  APP_DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:?APP_DATABASE_PASSWORD is required}
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://objectstore:9000}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-ledgerops}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
+  S3_BUCKET: ${S3_BUCKET:-ledgerops-documents}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
+  AI_PROVIDER: ${AI_PROVIDER:-stub}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  MODEL_NAME: ${MODEL_NAME:-}
+  GMAIL_API_BASE_URL: ${GMAIL_API_BASE_URL:-http://mock-gmail:8080}
+  WEB_ORIGIN: ${WEB_ORIGIN:?WEB_ORIGIN is required}
+  COOKIE_SECURE: ${COOKIE_SECURE:-true}
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+  JWT_ISSUER: ${JWT_ISSUER:-ledgerops}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:-ledgerops-api}
+  ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+  REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-604800}
+  OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-none}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ledgerops-staging-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ledgerops_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-ledgerops}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - ledgerops_staging_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: ledgerops-staging-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6381}:6379"
+    volumes:
+      - ledgerops_staging_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # RustFS runs as UID 10001. Give the named volume that ownership once.
+  objectstore-perms:
+    image: alpine:latest
+    container_name: ledgerops-staging-objectstore-perms
+    user: root
+    volumes:
+      - ledgerops_staging_objectdata:/data
+    command: ["chown", "-R", "10001:10001", "/data"]
+
+  objectstore:
+    image: rustfs/rustfs:latest
+    container_name: ledgerops-staging-objectstore
+    depends_on:
+      objectstore-perms:
+        condition: service_completed_successfully
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-ledgerops}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY is required}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_OBS_LOGGER_LEVEL: error
+    command: ["/data"]
+    ports:
+      - "127.0.0.1:${S3_PORT:-9002}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9003}:9001"
+    volumes:
+      - ledgerops_staging_objectdata:/data
+    restart: unless-stopped
+
+  # STAGING ONLY: fake Gmail so integration flows run without real Google
+  # credentials. A real production deployment must remove this service and
+  # point GMAIL_API_BASE_URL (or IMAP_*) at the real provider instead.
+  mock-gmail:
+    image: mockoon/cli:latest
+    container_name: ledgerops-staging-mock-gmail
+    command: ["--data", "/data/gmail.json", "--port", "8080"]
+    volumes:
+      - ./mockoon:/data:ro
+    ports:
+      - "${MOCK_GMAIL_PORT:-3001}:8080"
+    restart: unless-stopped
+
+  # One-shot: apply migrations, then activate the NOLOGIN application role
+  # (the same step tests/conftest.py and `make db-roles` perform). App
+  # services wait for this to complete successfully before starting.
+  migrate:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    image: ledgerops-api:${IMAGE_TAG:-staging}
+    container_name: ledgerops-staging-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *app-environment
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.bootstrap_roles"]
+    restart: "no"
+
+  api:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    image: ledgerops-api:${IMAGE_TAG:-staging}
+    container_name: ledgerops-staging-api
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment: *app-environment
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    image: ledgerops-worker:${IMAGE_TAG:-staging}
+    container_name: ledgerops-staging-worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment: *app-environment
+    command: ["celery", "-A", "apps.worker.celery_app", "worker", "--loglevel=info"]
+    restart: unless-stopped
+
+  # Exactly one beat process per deployment (it owns the schedules).
+  beat:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    image: ledgerops-worker:${IMAGE_TAG:-staging}
+    container_name: ledgerops-staging-beat
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment: *app-environment
+    command: ["celery", "-A", "apps.worker.celery_app", "beat", "--loglevel=info"]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/Dockerfile.web
+      args:
+        # Browser-reachable public API origin; inlined at build time.
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:?NEXT_PUBLIC_API_BASE_URL is required}
+    image: ledgerops-web:${IMAGE_TAG:-staging}
+    container_name: ledgerops-staging-web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    restart: unless-stopped
+
+volumes:
+  ledgerops_staging_pgdata:
+  ledgerops_staging_redisdata:
+  ledgerops_staging_objectdata:

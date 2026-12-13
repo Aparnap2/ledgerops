@@ -1,0 +1,65 @@
+# LedgerOps Prometheus scrape configuration (Stage 2 observability).
+#
+# Prometheus itself is NOT provisioned by this repo's compose files — the
+# operator runs it (see docs/OBSERVABILITY.md). Mount this file and
+# alerts.yml into the Prometheus config directory (e.g. /etc/prometheus/)
+# and point Prometheus at it; rule_files entries are resolved relative to
+# the Prometheus config file's directory / working directory.
+#
+# Two scrape jobs, because metrics live in two processes:
+#   ledgerops-api     -> API process registry (HTTP counters/histograms,
+#                        DB ops gauges refreshed per scrape). Token-gated
+#                        when METRICS_TOKEN is set on the API.
+#   ledgerops-worker  -> worker process registry (provider-cost counter,
+#                        DLQ increments, process/python collectors). The
+#                        prometheus_client HTTP server has NO auth — keep
+#                        it on a private network segment (see docs).
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  - job_name: ledgerops-api
+    metrics_path: /metrics
+    scheme: http
+    static_configs:
+      - targets: ["api:8000"]
+    # --- Bearer token for the API /metrics endpoint (Stage 2) ---
+    # Set METRICS_TOKEN on the API service, then uncomment the line below
+    # and mount the SAME token value (single line, trailing newline is
+    # trimmed by Prometheus) as a secret file at the documented path:
+    #   docker secret / k8s secret / host file -> /opt/prometheus/secrets/metrics_token
+    #   chmod 600, owned by the user Prometheus runs as.
+    # The token itself is never committed to this repo.
+    # bearer_token_file: /opt/prometheus/secrets/metrics_token
+    #
+    # Relabel notes (only if this default topology does not fit):
+    # * Multiple API replicas: list every target under static_configs, or
+    #   replace static_configs with a file_sd_configs entry per replica;
+    #   keep job_name "ledgerops-api" — the ApiDown alert and the Grafana
+    #   dashboard key off it.
+    # * Per-instance environment labels: add a relabel_configs rule that
+    #   copies a __meta_* label (file_sd) or sets an explicit label from a
+    #   static target label, e.g.:
+    #     relabel_configs:
+    #       - source_labels: [__address__]
+    #         target_label: instance_alias
+    #   Do not relabel away the __address__/instance labels Prometheus
+    #   sets by default; alerts target the metric series, not instances.
+    # * Behind TLS termination: switch scheme to https and drop the
+    #   bearer-token file only if the terminator enforces scrape auth.
+
+  - job_name: ledgerops-worker
+    metrics_path: /metrics
+    scheme: http
+    static_configs:
+      - targets: ["worker:9104"]
+    # No bearer_token_file here: prometheus_client.start_http_server has
+    # no authentication. The worker metrics port must NOT be published
+    # externally — expose it only on the internal compose/routine
+    # network Prometheus scrapes over (docs/OBSERVABILITY.md). Enable by
+    # setting WORKER_METRICS_PORT=9104 on the worker service.

@@ -1,0 +1,98 @@
+# LedgerOps Prometheus alerting rules (Stage 2 observability).
+#
+# Referenced from prometheus.yml via rule_files. Metric names match
+# backend/infrastructure/observability.py exactly. Alert routing
+# (Alertmanager receivers) is operator-provisioned — see
+# docs/OBSERVABILITY.md for an example alertmanager.yml snippet.
+# Runbook for every alert: docs/RUNBOOK.md (see also docs/OBSERVABILITY.md).
+
+groups:
+  - name: ledgerops-dlq
+    rules:
+      - alert: DLQDepthHigh
+        expr: ledgerops_dlq_depth > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LedgerOps: dead-letter queue is non-empty"
+          description: "ledgerops_dlq_depth > 0 for 15m. Tasks exhausted retries and sit in dead_letter_tasks awaiting replay; inspect and replay or discard per runbook."
+          runbook_url: "docs/RUNBOOK.md"
+      - alert: DLQDepthCritical
+        expr: ledgerops_dlq_depth > 10
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LedgerOps: dead-letter queue depth exceeds 10"
+          description: "ledgerops_dlq_depth > 10 for 15m. A growing DLQ usually means a poison task or a downstream dependency outage; stop the bleeding before replaying."
+          runbook_url: "docs/RUNBOOK.md"
+
+  - name: ledgerops-processing
+    rules:
+      - alert: ProcessingBacklog
+        expr: ledgerops_processing_runs_queued > 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LedgerOps: processing backlog over 100 queued runs"
+          description: "ledgerops_processing_runs_queued > 100 for 15m. Workers are not draining the QUEUED processing_runs. Check PROCESSING_PAUSED (kill switch) is not left on, then worker health/capacity."
+          runbook_url: "docs/RUNBOOK.md"
+
+  - name: ledgerops-http
+    rules:
+      - alert: HighErrorRate
+        expr: sum(rate(ledgerops_http_requests_total{status=~"5.."}[5m])) / sum(rate(ledgerops_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LedgerOps: HTTP 5xx error rate above 5%"
+          description: "More than 5% of API requests returned 5xx over the last 10m (5m rate window). Check API logs for the failing route/status before restarting anything."
+          runbook_url: "docs/RUNBOOK.md"
+
+  - name: ledgerops-provider-cost
+    rules:
+      # TODO(tune): $1/hour is a PLACEHOLDER burn-rate threshold, not a
+      # budget. rate() returns USD/second, so * 3600 converts to USD/hour;
+      # > 1 therefore means > $1/hour sustained. Tune to the real provider
+      # budget per environment before relying on this alert.
+      - alert: ProviderCostBurn
+        expr: rate(ledgerops_provider_cost_usd_total[15m]) * 3600 > 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LedgerOps: provider cost burn above $1/hour (placeholder)"
+          description: "rate(ledgerops_provider_cost_usd_total[15m]) * 3600 > 1, i.e. > $1/hour sustained for 15m. TODO: tune threshold to the actual provider budget. Check provider_calls cost drivers and recent document volume."
+          runbook_url: "docs/RUNBOOK.md"
+
+  - name: ledgerops-availability
+    rules:
+      # WorkerDown keys off the worker scrape job specifically:
+      # ledgerops_processing_runs_running{job="ledgerops-worker"} exists
+      # only while the worker endpoint is up (it is seeded by
+      # refresh_ops_metrics() at worker-metrics start). The API job also
+      # exposes this gauge, so the bare absent() from the spec is scoped
+      # by job to actually detect a dead worker. Fires permanently if
+      # WORKER_METRICS_PORT is left disabled — enable it or drop the rule.
+      # The 5m `for` absorbs scrape gaps and rolling restarts.
+      - alert: WorkerDown
+        expr: absent(ledgerops_processing_runs_running{job="ledgerops-worker"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LedgerOps: worker metrics endpoint absent (worker down?)"
+          description: "No ledgerops_processing_runs_running series from job ledgerops-worker for 5m. The worker process or its WORKER_METRICS_PORT endpoint is down; queued runs will not drain."
+          runbook_url: "docs/RUNBOOK.md"
+      - alert: ApiDown
+        expr: absent(ledgerops_http_requests_total{job="ledgerops-api"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LedgerOps: API metrics endpoint absent (api down?)"
+          description: "No ledgerops_http_requests_total series from job ledgerops-api for 5m. The API process is down or Prometheus cannot scrape api:8000/metrics (check METRICS_TOKEN / bearer_token_file if enabled)."
+          runbook_url: "docs/RUNBOOK.md"

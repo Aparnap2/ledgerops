@@ -1,0 +1,208 @@
+{
+  "document_id": "cb4cd331-3d6a-46cd-9fd2-6d7b9f675794",
+  "extraction_id": "c2952249-1421-494a-b58d-11e536a58de9",
+  "validation_run_id": "023d124d-42d1-471f-9912-41d2356cb4a1",
+  "audit_trail": [
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "export.downloaded",
+      "before_data": null,
+      "after_data": {
+        "format": "JSON",
+        "export_id": "852d92ae-76cb-4722-90b1-92246c9a08b4"
+      },
+      "created_at": "2026-12-11T08:03:17.314443Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "export.completed",
+      "before_data": null,
+      "after_data": {
+        "format": "JSON",
+        "sha256": "3de92fc5c7cf7696b07d914901e7a70f154d5ce85f76ef338bedadc35cba9397",
+        "export_id": "852d92ae-76cb-4722-90b1-92246c9a08b4"
+      },
+      "created_at": "2026-12-11T08:03:17.214180Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "export.downloaded",
+      "before_data": null,
+      "after_data": {
+        "format": "CSV",
+        "export_id": "01925935-24a0-4298-80ae-36a7f2aef040"
+      },
+      "created_at": "2026-12-11T08:03:17.146279Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "export.completed",
+      "before_data": null,
+      "after_data": {
+        "format": "CSV",
+        "sha256": "edfc637febc2dada93be600c0d236136570e608483aef5dd119a87d1c12faf1d",
+        "export_id": "01925935-24a0-4298-80ae-36a7f2aef040"
+      },
+      "created_at": "2026-12-11T08:03:17.066542Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "document.status_changed",
+      "before_data": {
+        "status": "APPROVED"
+      },
+      "after_data": {
+        "status": "EXPORTED"
+      },
+      "created_at": "2026-12-11T08:03:17.066542Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "document.approve",
+      "before_data": null,
+      "after_data": {
+        "decision": "APPROVE",
+        "approval_id": "fa13d3db-06cc-4d2c-9ca9-61b6c0d1a907",
+        "extraction_id": "c2952249-1421-494a-b58d-11e536a58de9",
+        "snapshot_hash": "becdf5c384fc16fb869e75e0fa63d480e0651e025f06c7ce24cef8cd26f8705c"
+      },
+      "created_at": "2026-12-11T08:03:16.932644Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "document.status_changed",
+      "before_data": {
+        "status": "VALIDATING"
+      },
+      "after_data": {
+        "status": "APPROVED"
+      },
+      "created_at": "2026-12-11T08:03:16.932644Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "document.corrected",
+      "before_data": null,
+      "after_data": {
+        "after": "INV-CORRECTED-1",
+        "before": "INV-2001",
+        "field_name": "invoice_number",
+        "correction_id": "8f25b3a3-9949-4a36-8b29-457d577013da"
+      },
+      "created_at": "2026-12-11T08:03:16.751130Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "document.validation_completed",
+      "before_data": null,
+      "after_data": {
+        "result": "PASSED",
+        "issue_count": 0,
+        "ruleset_version": "rules/v1"
+      },
+      "created_at": "2026-12-11T08:03:16.751130Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "document.downloaded",
+      "before_data": null,
+      "after_data": {
+        "mime_type": "application/pdf"
+      },
+      "created_at": "2026-12-11T08:03:16.577910Z"
+    },
+    {
+      "actor_type": "SYSTEM",
+      "actor_id": null,
+      "action": "document.validation_completed",
+      "before_data": null,
+      "after_data": {
+        "result": "PASSED",
+        "issue_count": 0,
+        "ruleset_version": "rules/v1"
+      },
+      "created_at": "2026-12-11T08:03:16.414572Z"
+    },
+    {
+      "actor_type": "SYSTEM",
+      "actor_id": null,
+      "action": "document.status_changed",
+      "before_data": {
+        "status": "EXTRACTING"
+      },
+      "after_data": {
+        "status": "VALIDATING"
+      },
+      "created_at": "2026-12-11T08:03:16.408742Z"
+    },
+    {
+      "actor_type": "SYSTEM",
+      "actor_id": null,
+      "action": "document.status_changed",
+      "before_data": {
+        "status": "CLASSIFYING"
+      },
+      "after_data": {
+        "status": "EXTRACTING"
+      },
+      "created_at": "2026-12-11T08:03:16.402062Z"
+    },
+    {
+      "actor_type": "SYSTEM",
+      "actor_id": null,
+      "action": "document.status_changed",
+      "before_data": {
+        "status": "RECEIVED"
+      },
+      "after_data": {
+        "status": "CLASSIFYING"
+      },
+      "created_at": "2026-12-11T08:03:16.395319Z"
+    },
+    {
+      "actor_type": "SYSTEM",
+      "actor_id": null,
+      "action": "document.intake_started",
+      "before_data": null,
+      "after_data": {
+        "sha256": "b55ef0cc1eb37cbcdf636698d5c238b4e45b70bc323ddc9a63d7d980715852b6",
+        "event_id": "70759317-da40-4bf8-a6cd-593dcff5fa7b",
+        "mime_type": "application/pdf"
+      },
+      "created_at": "2026-12-11T08:03:16.358106Z"
+    },
+    {
+      "actor_type": "USER",
+      "actor_id": "095745cc-5fe6-472c-836c-752a8e1e5790",
+      "action": "document.uploaded",
+      "before_data": null,
+      "after_data": {
+        "id": "cb4cd331-3d6a-46cd-9fd2-6d7b9f675794",
+        "sha256": "b55ef0cc1eb37cbcdf636698d5c238b4e45b70bc323ddc9a63d7d980715852b6",
+        "status": "RECEIVED",
+        "client_id": "df35703f-f46e-4f82-8eed-d1cdd0383bec",
+        "duplicate": false,
+        "mime_type": "application/pdf",
+        "period_id": null,
+        "created_at": "2026-12-11T08:03:14.381631+00:00",
+        "updated_at": "2026-12-11T08:03:14.381631+00:00",
+        "received_at": "2026-12-11T08:03:14.381631+00:00",
+        "document_type": null,
+        "source_channel": "WEB",
+        "file_size_bytes": 635,
+        "original_filename": "e2e-bill.pdf"
+      },
+      "created_at": "2026-12-11T08:03:14.381631Z"
+    }
+  ]
+}

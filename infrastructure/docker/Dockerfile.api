@@ -1,0 +1,57 @@
+# LedgerOps API image. Build from the repo root:
+#   docker build -f infrastructure/docker/Dockerfile.api -t ledgerops-api .
+# The same image backs the one-shot `migrate` service in
+# infrastructure/compose.staging.yml (alembic + scripts.bootstrap_roles), so
+# migrations/, alembic.ini and scripts/ ship in this image. Tests are not copied.
+#
+# Template-grade pinning: pin base-image digests and the uv version before any
+# production use (see docs/DEPLOYMENT_CI.md, "Known gaps").
+
+FROM python:3.12-slim AS builder
+
+# uv is the project package manager (pyproject.toml / uv.lock at the root).
+RUN python -m pip install --no-cache-dir uv
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock .python-version ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project
+
+COPY backend ./backend
+COPY contracts ./contracts
+COPY apps ./apps
+COPY scripts ./scripts
+COPY migrations ./migrations
+COPY alembic.ini ./
+
+FROM python:3.12-slim AS runtime
+
+RUN groupadd --system ledgerops \
+    && useradd --system --gid ledgerops --home-dir /app ledgerops \
+    && mkdir -p /app/.data/storage \
+    && chown -R ledgerops:ledgerops /app/.data
+
+WORKDIR /app
+
+COPY --from=builder /app/.venv ./.venv
+COPY --from=builder /app/backend ./backend
+COPY --from=builder /app/contracts ./contracts
+COPY --from=builder /app/apps ./apps
+COPY --from=builder /app/scripts ./scripts
+COPY --from=builder /app/migrations ./migrations
+COPY --from=builder /app/alembic.ini ./alembic.ini
+COPY --from=builder /app/pyproject.toml ./pyproject.toml
+
+ENV PATH="/app/.venv/bin:${PATH}" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+USER ledgerops
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
+
+CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

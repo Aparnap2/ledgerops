@@ -1,0 +1,52 @@
+# LedgerOps Celery worker / beat image. Build from the repo root:
+#   docker build -f infrastructure/docker/Dockerfile.worker -t ledgerops-worker .
+# Default command is the worker; compose.staging.yml overrides it for beat
+# (`celery -A apps.worker.celery_app beat`). Run exactly ONE beat process.
+#
+# Template-grade pinning: pin base-image digests and the uv version before any
+# production use (see docs/DEPLOYMENT_CI.md, "Known gaps").
+
+FROM python:3.12-slim AS builder
+
+RUN python -m pip install --no-cache-dir uv
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock .python-version ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project
+
+COPY backend ./backend
+COPY contracts ./contracts
+COPY apps ./apps
+COPY scripts ./scripts
+
+FROM python:3.12-slim AS runtime
+
+# OCR binaries are a hard runtime dependency of the OpenRouter PDF path
+# (factory fails closed without them; ubuntu CI installs the same set).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system ledgerops \
+    && useradd --system --gid ledgerops --home-dir /app ledgerops \
+    && mkdir -p /app/.data/storage \
+    && chown -R ledgerops:ledgerops /app/.data
+
+WORKDIR /app
+
+COPY --from=builder /app/.venv ./.venv
+COPY --from=builder /app/backend ./backend
+COPY --from=builder /app/contracts ./contracts
+COPY --from=builder /app/apps ./apps
+COPY --from=builder /app/scripts ./scripts
+COPY --from=builder /app/pyproject.toml ./pyproject.toml
+
+ENV PATH="/app/.venv/bin:${PATH}" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+USER ledgerops
+
+CMD ["celery", "-A", "apps.worker.celery_app", "worker", "--loglevel=info"]

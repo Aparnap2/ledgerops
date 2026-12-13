@@ -1,0 +1,328 @@
+{
+  "uuid": "0d66b46b-4060-47f4-ab2e-15f736678eef",
+  "lastMigration": 33,
+  "name": "mock-gmail",
+  "endpointPrefix": "",
+  "latency": 0,
+  "port": 8080,
+  "hostname": "",
+  "folders": [],
+  "routes": [
+    {
+      "uuid": "6f58b605-11fd-4006-b710-9e89d9acb3e3",
+      "type": "http",
+      "documentation": "Known client sender",
+      "method": "get",
+      "endpoint": "gmail/v1/users/me/messages/msg-1",
+      "responses": [
+        {
+          "uuid": "2d03da7a-07c5-4a41-be66-7375e729b62d",
+          "body": "{\"id\": \"msg-1\", \"threadId\": \"thread-msg-1\", \"payload\": {\"mimeType\": \"multipart/mixed\", \"headers\": [{\"name\": \"From\", \"value\": \"Billing <billing@acme.example>\"}, {\"name\": \"Subject\", \"value\": \"Invoice\"}], \"parts\": [{\"filename\": \"bill.pdf\", \"mimeType\": \"application/pdf\", \"body\": {\"attachmentId\": \"att-1\", \"size\": 18}}]}}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "05694b72-f611-4278-9aea-fc7b6e44c3dd",
+      "type": "http",
+      "documentation": "Unknown sender",
+      "method": "get",
+      "endpoint": "gmail/v1/users/me/messages/msg-unknown",
+      "responses": [
+        {
+          "uuid": "34649ada-fe71-4792-afde-dbb40605b954",
+          "body": "{\"id\": \"msg-unknown\", \"threadId\": \"thread-msg-unknown\", \"payload\": {\"mimeType\": \"multipart/mixed\", \"headers\": [{\"name\": \"From\", \"value\": \"Stranger <stranger@example.com>\"}, {\"name\": \"Subject\", \"value\": \"Invoice\"}], \"parts\": [{\"filename\": \"bill.pdf\", \"mimeType\": \"application/pdf\", \"body\": {\"attachmentId\": \"att-x\", \"size\": 18}}]}}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "a2fa4ea0-0131-40f9-809c-1053b631a499",
+      "type": "http",
+      "documentation": "msg-1 attachment",
+      "method": "get",
+      "endpoint": "gmail/v1/users/me/messages/msg-1/attachments/att-1",
+      "responses": [
+        {
+          "uuid": "81c0bf84-4ac4-4466-9c76-20bac8c883d4",
+          "body": "{\"data\": \"JVBERi0xLjcKbW9jay1iaWxsCg\"}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "967dda9b-3583-4624-87f0-a2e949de7a71",
+      "type": "http",
+      "documentation": "msg-unknown attachment",
+      "method": "get",
+      "endpoint": "gmail/v1/users/me/messages/msg-unknown/attachments/att-x",
+      "responses": [
+        {
+          "uuid": "f5fbbd15-afa1-4f3a-8e69-bb26adff59f4",
+          "body": "{\"data\": \"JVBERi0xLjcKbW9jay1iaWxsCg\"}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "84448de8-b62f-40ed-89b5-626c1c77451c",
+      "type": "http",
+      "documentation": "Rate limited",
+      "method": "get",
+      "endpoint": "gmail/v1/users/me/messages/msg-429",
+      "responses": [
+        {
+          "uuid": "13f86edd-3886-483b-9915-2c960ff2344d",
+          "body": "{\"error\": {\"code\": 429, \"message\": \"Rate limited\"}}",
+          "latency": 0,
+          "statusCode": 429,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "77758a33-4c18-4dde-8841-91b8d388d19e",
+      "type": "http",
+      "documentation": "Server error",
+      "method": "get",
+      "endpoint": "gmail/v1/users/me/messages/msg-500",
+      "responses": [
+        {
+          "uuid": "a8025974-07b8-47a2-8a20-94703f8581c5",
+          "body": "{\"error\": {\"code\": 500, \"message\": \"Backend error\"}}",
+          "latency": 0,
+          "statusCode": 500,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "8d0da265-2b45-413c-9115-6f6074457931",
+      "type": "http",
+      "documentation": "History",
+      "method": "get",
+      "endpoint": "gmail/v1/users/me/history",
+      "responses": [
+        {
+          "uuid": "6c335f8e-a7da-4f06-aa3b-1687b02cd984",
+          "body": "{\"history\": [{\"id\": \"1001\", \"messages\": [{\"id\": \"msg-1\", \"historyId\": \"1001\"}]}], \"historyId\": \"1002\"}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    },
+    {
+      "uuid": "8e95a5ed-dc4d-4f8b-a302-28ec6fa118a9",
+      "type": "http",
+      "documentation": "Watch (expires 2030)",
+      "method": "post",
+      "endpoint": "gmail/v1/users/me/watch",
+      "responses": [
+        {
+          "uuid": "827144f0-3c2b-4425-b03a-65bcf01f2a43",
+          "body": "{\"historyId\": \"1002\", \"expiration\": \"1893456000000\"}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null,
+      "streamingMode": null,
+      "streamingInterval": 0
+    }
+  ],
+  "rootChildren": [
+    "6f58b605-11fd-4006-b710-9e89d9acb3e3",
+    "05694b72-f611-4278-9aea-fc7b6e44c3dd",
+    "a2fa4ea0-0131-40f9-809c-1053b631a499",
+    "967dda9b-3583-4624-87f0-a2e949de7a71",
+    "84448de8-b62f-40ed-89b5-626c1c77451c",
+    "77758a33-4c18-4dde-8841-91b8d388d19e",
+    "8d0da265-2b45-413c-9115-6f6074457931",
+    "8e95a5ed-dc4d-4f8b-a302-28ec6fa118a9"
+  ],
+  "proxyMode": false,
+  "proxyHost": "",
+  "proxyRemovePrefix": false,
+  "tlsOptions": {
+    "enabled": false,
+    "type": "CERT",
+    "pfxPath": "",
+    "certPath": "",
+    "keyPath": "",
+    "caPath": "",
+    "passphrase": ""
+  },
+  "cors": true,
+  "headers": [],
+  "proxyReqHeaders": [],
+  "proxyResHeaders": [],
+  "data": [],
+  "callbacks": []
+}

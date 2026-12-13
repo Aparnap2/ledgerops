@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+mapfile -t py_files < <(git diff --cached --name-only --diff-filter=ACM | grep -E '\.py$' || true)
+if ((${#py_files[@]})); then
+  uv run ruff format "${py_files[@]}"
+  uv run ruff check --fix "${py_files[@]}"
+  git add "${py_files[@]}"
+fi
+
+mapfile -t web_files < <(git diff --cached --name-only --diff-filter=ACM | grep -E '^apps/web/.*\.(ts|tsx|js|jsx|json|css)$' || true)
+if ((${#web_files[@]})); then
+  pnpm -C apps/web biome check --write .
+  git add "${web_files[@]}"
+fi

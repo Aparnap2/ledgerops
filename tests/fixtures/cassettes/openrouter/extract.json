@@ -1,0 +1,22 @@
+{
+  "id": "chatcmpl-fake-openrouter-extract-0001",
+  "object": "chat.completion",
+  "created": 1767225600,
+  "model": "fake-model-for-cassette",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"supplier_name\": {\"value\": \"Acme Supplies Pvt Ltd\", \"page\": 1, \"confidence\": \"0.95\", \"source_text\": \"Acme Supplies Pvt Ltd\"}, \"supplier_gstin\": {\"value\": \"29ABCDE1234F1Z5\", \"page\": 1, \"confidence\": \"0.90\", \"source_text\": \"GSTIN 29ABCDE1234F1Z5\"}, \"buyer_name\": {\"value\": \"Buyer Traders LLP\", \"page\": 1, \"confidence\": \"0.92\", \"source_text\": \"Buyer Traders LLP\"}, \"buyer_gstin\": {\"value\": null, \"page\": null, \"confidence\": null, \"source_text\": null}, \"invoice_number\": {\"value\": \"INV-1001\", \"page\": 1, \"confidence\": \"0.96\", \"source_text\": \"Invoice INV-1001\"}, \"invoice_date\": {\"value\": \"2026-12-01\", \"page\": 1, \"confidence\": \"0.94\", \"source_text\": \"01 Dec 2026\"}, \"due_date\": {\"value\": null, \"page\": null, \"confidence\": null, \"source_text\": null}, \"currency\": {\"value\": \"INR\", \"page\": 1, \"confidence\": \"0.99\", \"source_text\": \"INR\"}, \"taxable_value\": {\"value\": {\"amount\": \"100.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.93\", \"source_text\": \"Taxable value 100.00\"}, \"cgst\": {\"value\": {\"amount\": \"9.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.93\", \"source_text\": \"CGST 9.00\"}, \"sgst\": {\"value\": {\"amount\": \"9.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.93\", \"source_text\": \"SGST 9.00\"}, \"igst\": {\"value\": null, \"page\": null, \"confidence\": null, \"source_text\": null}, \"grand_total\": {\"value\": {\"amount\": \"118.00\", \"currency\": \"INR\"}, \"page\": 1, \"confidence\": \"0.97\", \"source_text\": \"Grand total 118.00\"}, \"lines\": [{\"description\": \"Widget pack\", \"hsn_sac\": \"8471\", \"quantity\": \"2\", \"unit_price\": {\"amount\": \"50.00\", \"currency\": \"INR\"}, \"taxable_value\": {\"amount\": \"100.00\", \"currency\": \"INR\"}, \"tax_rate\": \"18\", \"tax_amount\": {\"amount\": \"18.00\", \"currency\": \"INR\"}, \"total_amount\": {\"amount\": \"118.00\", \"currency\": \"INR\"}}]}"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 10,
+    "completion_tokens": 20,
+    "total_tokens": 30,
+    "cost": 0.00123
+  }
+}
