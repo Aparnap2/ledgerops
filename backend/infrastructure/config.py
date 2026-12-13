@@ -68,6 +68,14 @@ class Settings(BaseSettings):
     # only -- enforcement is the platform log collector/rotation policy,
     # not application code (see observability module docstring, T-6.3).
     log_retention_days: int = 30
+    # /metrics scrape token (env METRICS_TOKEN, Stage 2). When set, the API
+    # /metrics endpoint requires ``Authorization: Bearer <token>`` or
+    # ``X-Metrics-Token``; unset/empty keeps the local unauthenticated default.
+    metrics_token: SecretStr | None = None
+    # Worker-process Prometheus endpoint port (env WORKER_METRICS_PORT).
+    # 0 disables it (default). The worker registry holds the provider-cost
+    # counter and DLQ increments that only exist in worker-process memory.
+    worker_metrics_port: int = 0
 
     web_origin: str = "http://localhost:3000"
     cookie_secure: bool = False

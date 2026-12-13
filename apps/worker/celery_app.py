@@ -38,6 +38,7 @@ from backend.infrastructure.observability import (
     inject_headers,
     report_error,
     setup_tracing,
+    start_worker_metrics_server,
 )
 
 logger = structlog.get_logger(__name__)
@@ -139,6 +140,11 @@ def _on_worker_ready(**_kwargs: Any) -> None:
     settings = get_settings()
     configure_logging(settings)
     setup_tracing(settings)
+    if settings.worker_metrics_port > 0:
+        # Worker's own Prometheus endpoint: the provider-cost counter and
+        # DLQ increments live in this process's registry, invisible to the
+        # API scrape. Best-effort — never blocks or fails worker start.
+        start_worker_metrics_server(settings.worker_metrics_port)
     logger.info("celery.worker.ready", queue=app.conf.task_default_queue)
 
 

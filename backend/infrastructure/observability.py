@@ -6,8 +6,13 @@ Vendor-neutral foundation (Stage 1, T-0.11):
   local debugging or ``OTEL_TRACES_EXPORTER=otlp`` with
   ``OTEL_EXPORTER_OTLP_ENDPOINT`` to ship spans to any OTLP collector.
 * ``/metrics`` serves Prometheus text with service/environment labels.
-  It is unauthenticated by design for local use — restrict it at the ingress
-  in production (Stage 2, T-6.3).
+  When ``METRICS_TOKEN`` is configured the API endpoint requires
+  ``Authorization: Bearer <token>`` or ``X-Metrics-Token`` (constant-time
+  compared, Stage 2); unconfigured it stays open for local use. The
+  worker process serves its own registry on ``WORKER_METRICS_PORT``
+  (see :func:`start_worker_metrics_server`) because the provider-cost
+  counter and DLQ increments live in worker-process memory and are
+  invisible to the API process.
 * Celery tasks propagate W3C trace-context through task headers:
   producers call :func:`inject_headers`, the worker base task extracts it.
 * Ops gauges (T-6.3): ``ledgerops_dlq_depth``,
@@ -40,6 +45,8 @@ Vendor-neutral foundation (Stage 1, T-0.11):
 
 from __future__ import annotations
 
+import hmac
+import json
 import math
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -47,6 +54,7 @@ from contextlib import contextmanager, suppress
 from decimal import Decimal
 from typing import Any
 
+import prometheus_client
 import structlog
 from opentelemetry import context as context_api
 from opentelemetry import propagate, trace
@@ -73,7 +81,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from backend.infrastructure.config import Settings
+from backend.infrastructure.config import Settings, get_settings
 
 logger = structlog.get_logger(__name__)
 
@@ -120,6 +128,7 @@ _ops_counts: dict[str, float] = {
     "processing_runs_running": 0.0,
 }
 _ops_metrics_database_url: str | None = None
+_worker_metrics_started: bool = False
 
 
 def _pool_value(method: str) -> float:
@@ -297,6 +306,86 @@ def refresh_ops_metrics(engine_or_session_factory: OpsMetricsSource = None) -> d
     return dict(counts)
 
 
+def start_worker_metrics_server(port: int) -> bool:
+    """Serve this process's Prometheus registry over HTTP (worker only).
+
+    The provider-cost counter and the DLQ gauge increments live in the
+    Celery worker's memory; the API process cannot see them. So when
+    ``WORKER_METRICS_PORT`` is set (> 0) the worker exposes its own
+    ``/metrics`` endpoint (default prometheus_client path) for a second
+    Prometheus scrape job, while the API endpoint keeps refreshing the
+    DB-backed gauges per scrape as before.
+
+    Best-effort and once-per-process: ``port <= 0`` or an already-started
+    server is a no-op returning ``False``; bind failures are logged and
+    swallowed (metrics must never take the worker down). Returns ``True``
+    only when this call actually started the server. The DB ops gauges
+    are refreshed once at start so the worker scrape carries the
+    ``ledgerops_processing_runs_*`` / ``ledgerops_dlq_depth`` series
+    (e.g. for the ``WorkerDown`` absent() alert) from the first scrape.
+    """
+    global _worker_metrics_started
+    if port <= 0 or _worker_metrics_started:
+        return False
+    try:
+        prometheus_client.start_http_server(port, registry=REGISTRY)
+        refresh_ops_metrics()
+    except Exception:
+        logger.warning("observability.worker_metrics_server_failed", port=port, exc_info=True)
+        return False
+    _worker_metrics_started = True
+    logger.info("observability.worker_metrics_server_started", port=port)
+    return True
+
+
+def _configured_metrics_token() -> str | None:
+    """The configured scrape token, or ``None`` when unset/empty (local default)."""
+    token = get_settings().metrics_token
+    if token is None:
+        return None
+    return token.get_secret_value() or None
+
+
+def _metrics_token_matches(scope: Scope, expected: str) -> bool:
+    """Constant-time check of ``Authorization: Bearer`` / ``X-Metrics-Token``.
+
+    Header values are never logged.
+    """
+    expected_bytes = expected.encode("utf-8")
+    for raw_name, raw_value in scope.get("headers") or []:
+        name = raw_name.decode("latin-1").lower()
+        value = raw_value.decode("latin-1")
+        if name == "authorization":
+            scheme, _, presented = value.partition(" ")
+            if (
+                scheme.lower() == "bearer"
+                and presented.strip()
+                and hmac.compare_digest(presented.strip().encode("utf-8"), expected_bytes)
+            ):
+                return True
+        elif name == "x-metrics-token" and hmac.compare_digest(
+            value.strip().encode("utf-8"), expected_bytes
+        ):
+            return True
+    return False
+
+
+async def _send_metrics_unauthorized(send: Send) -> None:
+    body = json.dumps({"error": "unauthorized"}).encode("utf-8")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 401,
+            "headers": [
+                [b"content-type", b"application/json"],
+                [b"content-length", str(len(body)).encode("ascii")],
+                [b"www-authenticate", b"Bearer"],
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
 class MetricsMiddleware:
     """Count HTTP requests and latency with route-template labels.
 
@@ -311,6 +400,16 @@ class MetricsMiddleware:
             await self.app(scope, receive, send)
             return
         if scope.get("path") == "/metrics":
+            # Stage 2 token gate: when METRICS_TOKEN is configured, require
+            # a matching Bearer / X-Metrics-Token header before anything
+            # else — an unauthenticated scrape costs no DB refresh and
+            # never reaches the app. Unconfigured token = local default
+            # (pass through). Token values are never logged.
+            expected_token = _configured_metrics_token()
+            if expected_token is not None and not _metrics_token_matches(scope, expected_token):
+                logger.warning("observability.metrics_unauthorized")
+                await _send_metrics_unauthorized(send)
+                return
             # Refresh DB-backed ops gauges on scrape (T-6.3). Best-effort:
             # refresh_ops_metrics never raises, so a DB hiccup cannot break
             # the scrape itself. This seam is why apps/api/main.py needs
