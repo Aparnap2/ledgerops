@@ -1,0 +1,410 @@
+"""DIEF tests: synthetic plumbing corpus, stage records, failure handling.
+
+The synthetic corpus is plumbing evidence only — these tests prove the
+evaluation harness runs stage by stage and records failures honestly. They
+make no invoice-accuracy claims (see
+``docs/DOCUMENT_INTELLIGENCE_EVALUATION.md``).
+"""
+
+import hashlib
+import json
+import shutil
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from evals.dief.corpus import CorpusError, load_corpus
+from evals.dief.models import StageRecord
+from evals.dief.runner import main, run_corpus
+from evals.dief.synthetic import generate_synthetic_corpus
+
+pytestmark = pytest.mark.unit
+
+_BORN_DIGITAL_1PAGE = "synthetic-born-digital-1page"
+
+
+@pytest.fixture(scope="module")
+def synthetic_corpus(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The generated synthetic corpus (read-only for every test using it)."""
+    out = tmp_path_factory.mktemp("dief-corpus") / "corpus"
+    generate_synthetic_corpus(out)
+    return out
+
+
+def _copy_corpus(src: Path, dst_name: str, tmp_path: Path) -> Path:
+    dst = tmp_path / dst_name
+    shutil.copytree(src, dst)
+    return dst
+
+
+def _load_manifest(corpus_dir: Path) -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads((corpus_dir / "manifest.json").read_text(encoding="utf-8"))
+    return loaded
+
+
+def _write_manifest(corpus_dir: Path, manifest: dict[str, Any]) -> None:
+    (corpus_dir / "manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def _simple_corpus(
+    directory: Path,
+    *,
+    content: bytes,
+    filename: str = "document.pdf",
+    source_kind: str = "synthetic-rendered",
+) -> Path:
+    """Write a one-case corpus with a correct sha256 for arbitrary bytes."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / filename).write_bytes(content)
+    manifest = {
+        "version": 1,
+        "cases": [
+            {
+                "id": "simple-case",
+                "file": filename,
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "source_kind": source_kind,
+                "gold": {
+                    "document_type": "PURCHASE_INVOICE",
+                    "critical": {"invoice_number": "INV-9999"},
+                    "evidence": [{"field": "invoice_number", "page": 1, "source_text": "INV-9999"}],
+                },
+            }
+        ],
+    }
+    _write_manifest(directory, manifest)
+    return directory
+
+
+def _case_by_id(report: dict[str, Any], case_id: str) -> dict[str, Any]:
+    for case in report["cases"]:
+        if case["id"] == case_id:
+            return cast(dict[str, Any], case)
+    raise AssertionError(f"case {case_id!r} not in report")
+
+
+# --- synthetic corpus ---------------------------------------------------------
+
+
+def test_synthetic_corpus_loads_without_real_documents(synthetic_corpus: Path) -> None:
+    corpus = load_corpus(synthetic_corpus)
+
+    assert corpus.corpus_has_real_documents is False
+    assert {case.source_kind.value for case in corpus.cases} == {"synthetic-rendered"}
+    assert {case.id for case in corpus.cases} >= {
+        _BORN_DIGITAL_1PAGE,
+        "synthetic-born-digital-2page",
+    }
+    first = corpus.cases[0]
+    assert first.gold.critical["invoice_number"] == "INV-1001"
+    assert first.gold.critical["grand_total"] == "118.00"
+    assert first.gold.evidence[0].source_text == "Acme Supplies"
+
+
+def test_synthetic_generation_is_deterministic(tmp_path: Path) -> None:
+    first_dir = tmp_path / "first"
+    second_dir = tmp_path / "second"
+    generate_synthetic_corpus(first_dir)
+    generate_synthetic_corpus(second_dir)
+
+    first_files = sorted(p.name for p in first_dir.iterdir())
+    second_files = sorted(p.name for p in second_dir.iterdir())
+    assert first_files == second_files
+    for name in first_files:
+        assert (first_dir / name).read_bytes() == (second_dir / name).read_bytes()
+
+
+def test_loader_records_real_documents(tmp_path: Path) -> None:
+    corpus_dir = _simple_corpus(
+        tmp_path / "real-corpus",
+        content=b"bytes-of-a-real-scan-placeholder",
+        filename="scan.png",
+        source_kind="real-scan",
+    )
+
+    corpus = load_corpus(corpus_dir)
+
+    assert corpus.corpus_has_real_documents is True
+
+
+# --- corpus validation --------------------------------------------------------
+
+
+def test_loader_rejects_sha_mismatch_on_tampered_file(
+    tmp_path: Path, synthetic_corpus: Path
+) -> None:
+    corpus_dir = _copy_corpus(synthetic_corpus, "tampered", tmp_path)
+    manifest = _load_manifest(corpus_dir)
+    target: Path = corpus_dir / str(manifest["cases"][0]["file"])
+    target.write_bytes(target.read_bytes() + b"tampered")
+
+    with pytest.raises(CorpusError, match="sha256 mismatch"):
+        load_corpus(corpus_dir)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "match"),
+    [
+        ("duplicate_id", "duplicate case id"),
+        ("bad_source_kind", "unknown source_kind"),
+        ("nonstring_critical", "must be a string"),
+        ("bad_version", "version must be the integer 1"),
+    ],
+)
+def test_loader_rejects_invalid_manifests(
+    tmp_path: Path, synthetic_corpus: Path, mutation: str, match: str
+) -> None:
+    corpus_dir = _copy_corpus(synthetic_corpus, f"invalid-{mutation}", tmp_path)
+    manifest = _load_manifest(corpus_dir)
+    if mutation == "duplicate_id":
+        manifest["cases"][1]["id"] = manifest["cases"][0]["id"]
+    elif mutation == "bad_source_kind":
+        manifest["cases"][0]["source_kind"] = "real-synthetic"
+    elif mutation == "nonstring_critical":
+        manifest["cases"][0]["gold"]["critical"]["grand_total"] = 118
+    else:
+        manifest["version"] = 2
+    _write_manifest(corpus_dir, manifest)
+
+    with pytest.raises(CorpusError, match=match):
+        load_corpus(corpus_dir)
+
+
+def test_runner_cli_exit_2_on_corpus_validation_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corpus_dir = _simple_corpus(tmp_path / "corpus", content=b"some bytes")
+    manifest = _load_manifest(corpus_dir)
+    (corpus_dir / "document.pdf").write_bytes(b"different bytes")
+    assert manifest["cases"][0]["sha256"] != hashlib.sha256(b"different bytes").hexdigest()
+
+    exit_code = main(
+        [
+            "--corpus",
+            str(corpus_dir),
+            "--parsers",
+            "tesseract",
+            "--extractor",
+            "none",
+            "--output",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert exit_code == 2
+    assert "sha256 mismatch" in capsys.readouterr().err
+
+
+# --- runner: happy path and failure recording -------------------------------
+
+
+def test_runner_tesseract_no_extractor_records_stages(synthetic_corpus: Path) -> None:
+    report = run_corpus(synthetic_corpus, parsers=("tesseract",), extractor="none")
+
+    assert report["framework_version"] == "dief/v1"
+    assert report["corpus_has_real_documents"] is False
+    assert report["aggregates"]["intervention_rate"] == 1.0
+    assert report["aggregates"]["extraction"]["cases_with_extraction"] == 0
+    assert report["aggregates"]["extraction"]["per_field"]["grand_total"]["precision"] is None
+
+    born_digital = _case_by_id(report, _BORN_DIGITAL_1PAGE)
+    stages = born_digital["stages"]
+    for expected in (
+        "ingest",
+        "parse:tesseract",
+        "ocr:tesseract",
+        "layout:tesseract",
+        "normalization:tesseract",
+        "evidence:tesseract",
+        "extraction",
+        "validation",
+        "human_intervention",
+    ):
+        assert expected in stages, expected
+    assert stages["parse:tesseract"]["error_class"] is None
+    assert stages["parse:tesseract"]["output_sha256"]
+    assert stages["extraction"]["status"] == "skipped"
+    assert stages["extraction"]["metrics"]["reason"] == "not requested"
+    # Plumbing evidence only: the born-digital text survives OCR on page 1.
+    assert stages["evidence:tesseract"]["metrics"]["page_match_rate"] > 0
+    assert stages["human_intervention"]["metrics"]["required"] is True
+
+
+def test_stub_extractor_unknown_sha_is_unavailable_not_error(
+    synthetic_corpus: Path,
+) -> None:
+    report = run_corpus(synthetic_corpus, parsers=("tesseract",), extractor="stub")
+
+    born_digital = _case_by_id(report, _BORN_DIGITAL_1PAGE)
+    extraction = born_digital["stages"]["extraction"]
+
+    assert extraction["status"] == "unavailable"
+    assert extraction["error_class"] is None
+    assert extraction["metrics"]["available"] is False
+    assert "no stub fixture" in extraction["metrics"]["reason"]
+    assert report["aggregates"]["extraction"]["cases_with_extraction"] == 0
+    assert report["aggregates"]["intervention_rate"] == 1.0
+
+
+def test_stub_extractor_hit_scores_critical_and_runs_validation(
+    tmp_path: Path, synthetic_corpus: Path
+) -> None:
+    corpus_dir = _copy_corpus(synthetic_corpus, "single-case", tmp_path)
+    manifest = _load_manifest(corpus_dir)
+    manifest["cases"] = manifest["cases"][:1]
+    _write_manifest(corpus_dir, manifest)
+    sha256 = str(manifest["cases"][0]["sha256"])
+
+    def evidenced(value: Any) -> dict[str, Any]:
+        return {"value": value, "page": 1, "confidence": "0.9"}
+
+    def money(amount: str) -> dict[str, Any]:
+        return evidenced({"amount": amount, "currency": "INR"})
+
+    extraction_json = json.dumps(
+        {
+            "supplier_name": evidenced("Acme Supplies"),
+            "supplier_gstin": evidenced("29ABCDE1234F1Z5"),
+            "invoice_number": evidenced("INV-1001"),
+            "invoice_date": evidenced("2026-12-01"),
+            "taxable_value": money("100.00"),
+            "cgst": money("9.00"),
+            "sgst": money("9.00"),
+            "grand_total": money("118.00"),
+            "lines": [
+                {
+                    "description": "Synthetic services",
+                    "quantity": "1",
+                    "unit_price": {"amount": "100.00", "currency": "INR"},
+                    "taxable_value": {"amount": "100.00", "currency": "INR"},
+                    "tax_rate": "18",
+                    "tax_amount": {"amount": "18.00", "currency": "INR"},
+                    "total_amount": {"amount": "118.00", "currency": "INR"},
+                }
+            ],
+        }
+    )
+    fixtures_path = tmp_path / "fixtures.json"
+    fixtures_path.write_text(
+        json.dumps(
+            {
+                sha256: {
+                    "document_type": "PURCHASE_INVOICE",
+                    "confidence": "0.9",
+                    "extraction_json": extraction_json,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_corpus(
+        corpus_dir,
+        parsers=("tesseract",),
+        extractor="stub",
+        fixtures_path=fixtures_path,
+    )
+
+    case = _case_by_id(report, _BORN_DIGITAL_1PAGE)
+    extraction = case["stages"]["extraction"]
+    assert extraction["status"] == "ok"
+    assert extraction["metrics"]["critical"]["grand_total"] is True
+    assert extraction["metrics"]["mismatches"] == []
+    per_field = report["aggregates"]["extraction"]["per_field"]
+    assert per_field["grand_total"] == {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+    }
+
+    validation = case["stages"]["validation"]
+    assert validation["status"] == "ok"
+    assert validation["transformation_version"] == "rules/v1"
+    assert validation["metrics"]["issues_count"] == len(validation["metrics"]["issue_codes"])
+    expected_rate = 1.0 if validation["metrics"]["issues_count"] > 0 else 0.0
+    assert report["aggregates"]["intervention_rate"] == expected_rate
+
+
+def test_garbage_bytes_record_parse_error_and_report_is_produced(
+    tmp_path: Path,
+) -> None:
+    corpus_dir = _simple_corpus(
+        tmp_path / "garbage-corpus",
+        content=b"this is not a pdf document at all\n",
+        filename="garbage.pdf",
+    )
+
+    report = run_corpus(corpus_dir, parsers=("tesseract",), extractor="none")
+    case = _case_by_id(report, "simple-case")
+    stages = case["stages"]
+
+    assert stages["parse:tesseract"]["status"] == "error"
+    assert stages["parse:tesseract"]["error_class"] in {
+        "config",
+        "output",
+        "transient",
+        "unknown",
+    }
+    assert stages["layout:tesseract"]["status"] == "skipped"
+    assert stages["human_intervention"]["metrics"]["required"] is True
+
+    output_path = tmp_path / "report.json"
+    exit_code = main(
+        [
+            "--corpus",
+            str(corpus_dir),
+            "--parsers",
+            "tesseract",
+            "--extractor",
+            "none",
+            "--output",
+            str(output_path),
+        ]
+    )
+    assert exit_code == 0
+    written: dict[str, Any] = json.loads(output_path.read_text(encoding="utf-8"))
+    assert written["cases"][0]["id"] == "simple-case"
+
+
+def test_openrouter_without_allow_live_is_skipped_never_called(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    corpus_dir = _simple_corpus(
+        tmp_path / "garbage-corpus",
+        content=b"this is not a pdf document at all\n",
+        filename="garbage.pdf",
+    )
+
+    report = run_corpus(
+        corpus_dir,
+        parsers=("tesseract",),
+        extractor="openrouter",
+        allow_live=False,
+    )
+
+    extraction = _case_by_id(report, "simple-case")["stages"]["extraction"]
+    assert extraction["status"] == "skipped"
+    assert extraction["error_class"] is None
+    assert "--allow-live" in extraction["metrics"]["reason"]
+
+
+# --- stage model ----------------------------------------------------------------
+
+
+def test_stage_record_defaults_are_explicit_nulls() -> None:
+    record = StageRecord(stage="ingest")
+
+    rendered = record.to_dict()
+
+    assert rendered["status"] == "ok"
+    assert rendered["input_sha256"] is None
+    assert rendered["output_sha256"] is None
+    assert rendered["error_class"] is None
+    assert rendered["error"] is None
+    assert rendered["metrics"] == {}
