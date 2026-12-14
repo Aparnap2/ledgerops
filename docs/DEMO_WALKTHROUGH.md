@@ -77,6 +77,18 @@ approval" — approval is a human action and there is no automatic path.
 - It implements the narrow workflow in [PRODUCT_SCOPE.md](PRODUCT_SCOPE.md),
   not a general accounting platform.
 
+## Captured screenshots
+
+Real screenshots of the running demo (not mockups) are committed under
+[`docs/screenshots/`](screenshots/):
+
+- `demo-documents.png` — the documents list with the five synthetic invoices.
+- `demo-invoice-review.png` — the missing-total invoice review screen,
+  with extracted fields, evidence and the `VAL-001` issue.
+- `demo-exceptions.png` — the exceptions list (`VAL-001`, `VAL-008`,
+  `VAL-009`).
+- `demo-audit.png` — the audit trail of the demo tenant.
+
 ## Notes
 
 - Every re-run of the seed replays the same uploads (stable idempotency

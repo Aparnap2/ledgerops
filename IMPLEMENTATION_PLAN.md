@@ -699,10 +699,15 @@ not pilot-driven are declined.
 - **Acceptance:** one command starts and seeds, one command wipes; no paid
   API or real credential; deterministic stub extraction.
 
-### P-0.4 Product proof assets from the running app — ⏳ TODO (needs P-0.3)
-- **Scope:** real screenshots (dashboard, invoice review with evidence,
-  audit trail) captured from the running application, plus a short
-  workflow recording. No generated mockups may substitute.
+### P-0.4 Product proof assets from the running app — 🔄 PARTIAL (needs P-0.3)
+- **Scope:** real screenshots (documents list, invoice review with
+  evidence and issues, exceptions list, audit trail) captured from the
+  running demo; a short workflow recording. No generated mockups may
+  substitute.
+- **Evidence:** four screenshots captured from the demo and committed in
+  `docs/screenshots/` (documents list; invoice review showing the
+  `VAL-001` issue; exceptions list; audit trail). The animated
+  workflow (60–90s) is still outstanding.
 - **Acceptance:** every asset is traceable to a running build; captions
   state that data is synthetic.
 
