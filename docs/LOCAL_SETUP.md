@@ -7,27 +7,19 @@ synthetic demo:
 scripts/demo.sh up
 ```
 
-- Web: <http://localhost:3010>
-- API docs: <http://localhost:8010/api/docs>
-- Sign in: `owner@demo-firm.example` / `demo-local-demo-local-demo1`
-  (override with `DEMO_OWNER_PASSWORD`).
-
-Useful commands:
+It prints the URLs (web <http://localhost:3010>, API docs
+<http://localhost:8010/api/docs>) and the demo sign-in. The demo runs in
+its own compose project with its own ports and volumes, so it never
+touches the development stack.
 
 | Command | Effect |
 |---|---|
+| `scripts/demo.sh up` | start infra, migrate, provision the demo firm, seed, serve |
 | `scripts/demo.sh status` | show processes/containers/health |
 | `scripts/demo.sh down` | stop demo processes/containers, keep data |
-| `scripts/demo.sh reset` (or `uv run python -m scripts.demo_reset`) | wipe demo volumes + `.demo/` state, then re-run `up` |
+| `scripts/demo.sh reset` | wipe demo volumes + `.demo/` state (run `up` afterwards) |
 | `scripts/demo.sh seed` | (re)run the idempotent demo upload |
 
-The demo uses its own compose project (`ledgerops-demo`), ports
-5444 (Postgres), 6391 (Redis), 8010 (API) and 3010 (web), so it can run
-beside the dev stack without touching it. Local setup for the real
-development stack is in the README quickstart.
-
-What you will see (five synthetic invoices): the clean one with no
-issues, one with a missing required field (`VAL-001`), one with a total
-mismatch (`VAL-008`), and a duplicate pair (`VAL-009` on the resubmitted
-copy). See [DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md) and
-[PRODUCT_SCOPE.md](PRODUCT_SCOPE.md).
+The scenario details and the walkthrough are in
+[DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md). Development-stack setup is the
+README quickstart.

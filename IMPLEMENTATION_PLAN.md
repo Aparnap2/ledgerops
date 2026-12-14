@@ -699,7 +699,7 @@ not pilot-driven are declined.
 - **Acceptance:** one command starts and seeds, one command wipes; no paid
   API or real credential; deterministic stub extraction.
 
-### P-0.4 Product proof assets from the running app — 🔄 PARTIAL (needs P-0.3)
+### P-0.4 Product proof assets from the running app — 🔄 PARTIAL
 - **Scope:** real screenshots (documents list, invoice review with
   evidence and issues, exceptions list, audit trail) captured from the
   running demo; a short workflow recording. No generated mockups may
@@ -711,10 +711,12 @@ not pilot-driven are declined.
 - **Acceptance:** every asset is traceable to a running build; captions
   state that data is synthetic.
 
-### P-0.5 Repository as proof + landing copy — ⏳ TODO (needs P-0.4)
+### P-0.5 Repository as proof + landing copy — 🔄 PARTIAL
 - **Scope:** `docs/DEMO_WALKTHROUGH.md`, `docs/LOCAL_SETUP.md`,
   one-page landing copy aimed at firm owners (problem-first, not
   stack-first), pilot CTA.
+- **Evidence:** walkthrough and local setup are delivered; the
+  problem-first landing copy with the pilot CTA is still outstanding.
 - **Acceptance:** a non-developer can follow the walkthrough; no
   production-readiness or accuracy claim appears.
 

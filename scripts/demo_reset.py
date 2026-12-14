@@ -1,9 +1,8 @@
 """Reset the synthetic demo: wipe its compose volumes and local state.
 
-Delegates to ``scripts/demo.sh reset``; this wrapper exists so the reset
-entry point has a stable, greppable name (see the demo plan). Requires
-that no other API/web process on ports 8010/3010 is needed — call this
-only while the demo is stopped.
+Delegates to ``scripts/demo.sh reset``, which stops the demo processes and
+containers itself before deleting the demo volumes and ``.demo/`` state.
+Run ``scripts/demo.sh up`` afterwards to bring it back.
 
 Usage::
 

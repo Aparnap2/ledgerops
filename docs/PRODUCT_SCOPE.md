@@ -103,7 +103,7 @@ operating conditions* — not feature completeness.
 | Data integrity | Immutable source document and approval snapshots; sha-verified lineage | `docs/DATA_INTEGRITY_ARCHITECTURE.md` |
 | Human control | Mandatory approval; no automated approval path exists | workflow + RBAC tests |
 | Recovery | Backup/restore drill with checksum verification, run in CI | `scripts/backup_restore_drill.sh`, CI `Backup drill (compose)` |
-| Observability | Metrics/tracing, token-gated metrics endpoint, Prometheus rules validated | `docs/OBSERVABILITY.md` |
+| Observability | Metrics/tracing, token-gated metrics endpoint, Prometheus rules validated; **not yet verified on live targets** | `docs/OBSERVABILITY.md` |
 | Extraction quality | **Unproven on real documents** — thresholds frozen, corpus pending | `docs/DOCUMENT_INTELLIGENCE_EVALUATION.md` |
 | Deployment | Reproducible images and workflow exist; **no environment is configured yet** (deploy secrets unset) | `docs/DEPLOYMENT_CI.md` |
 | Operations | Runbook with failure procedures and drills | `docs/RUNBOOK.md` |

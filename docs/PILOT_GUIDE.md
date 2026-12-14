@@ -44,7 +44,8 @@ is not a proof of "AI invoice automation" in general.
    disagreements adjudicated and recorded. Ambiguous or unreadable fields
    are recorded as such — never invented.
 4. **Evaluate before claiming.** Run the held-out DIEF
-   (`python -m evals.dief.run --split heldout`) against the frozen
+   (`uv run python -m evals.dief.run --corpus <corpus-dir> --split heldout`)
+   against the frozen
    thresholds. Preserve the complete report: failures, field-level
    results, document-level outcomes, intervals, corpus composition, cost
    including failed attempts.

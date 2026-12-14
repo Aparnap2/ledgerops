@@ -17,7 +17,7 @@ It prints the URLs; sign in with:
 | | |
 |---|---|
 | Email | `owner@demo-firm.example` |
-| Password | `demo-local-demo-local-demo1` (override with `DEMO_OWNER_PASSWORD`) |
+| Password | `demo-local-demo-local-demo1` (override with `DEMO_OWNER_PASSWORD` before a fresh `up`) |
 
 ```bash
 scripts/demo.sh status   # what is running
@@ -50,7 +50,7 @@ approval" — approval is a human action and there is no automatic path.
 ## The walkthrough
 
 1. **Intake** — open *Documents*. Each row shows the source file, status,
-   client and upload provenance (SHA-256, size, who uploaded it).
+   client, document type, received time, size and truncated SHA-256.
 2. **Validation output** — open the missing-total invoice. The review screen
    shows the source document beside the extracted fields, page-level
    evidence per field, and the `VAL-001` issue naming the missing field.
@@ -61,8 +61,8 @@ approval" — approval is a human action and there is no automatic path.
    auto-merged; a human chooses.
 5. **Approval** — approve the clean invoice. Approval writes an immutable
    snapshot and an audit event; no approval exists without a named human.
-6. **Export** — export approved invoices as CSV/JSON from the reporting
-   area; the export itself is audited.
+6. **Export** — export approved invoices as CSV/JSON from the document
+   review workspace; the export itself is audited.
 7. **Audit trail** — open *Audit*. Every state change, correction, approval
    and export is present with actor, timestamp and correlation id.
 

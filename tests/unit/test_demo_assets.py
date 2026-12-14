@@ -17,7 +17,10 @@ import pytest
 from contracts.extraction.models import EvidencedInvoiceExtraction, FieldEvidence, Money
 from scripts.demo_seed import UPLOAD_ORDER
 
-DEMO = Path("demo")
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEMO = REPO_ROOT / "demo"
 FIXTURES = DEMO / "fixtures" / "extraction.json"
 
 

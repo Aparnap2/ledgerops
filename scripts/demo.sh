@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # One-command synthetic demo of the purchase-invoice workflow.
 #
-#   scripts/demo.sh up      # start everything, seed the four scenarios
+#   scripts/demo.sh up      # start everything, seed the five scenarios
+#   scripts/demo.sh seed    # (re)run the idempotent demo upload
 #   scripts/demo.sh status  # what is running
 #   scripts/demo.sh down    # stop processes + containers (data kept)
-#   scripts/demo.sh reset   # wipe demo data, then bring it up clean
+#   scripts/demo.sh reset   # stop and wipe demo data (run `up` afterwards)
 #
 # Everything is local and synthetic: stub extractor, committed fixtures,
 # no paid APIs, no customer documents. State lives in .demo/ and the
@@ -21,12 +22,16 @@ WEB_PORT=3010
 PG_PORT=5444
 REDIS_PORT=6391
 OWNER_EMAIL="owner@demo-firm.example"
+DEMO_PASSWORD="${DEMO_OWNER_PASSWORD:-demo-local-demo-local-demo1}"
+DEMO_PG_PASSWORD="${DEMO_PG_PASSWORD:-ledgerops_demo_local}"
+export DEMO_OWNER_PASSWORD="$DEMO_PASSWORD"
+export DEMO_PG_PASSWORD
 
 # --- demo-only environment (never production values) -----------------------
 export ENVIRONMENT=local
 export LOG_LEVEL=INFO
 export DATABASE_URL="postgresql+asyncpg://ledgerops_app:ledgerops_app_local_dev@localhost:${PG_PORT}/ledgerops"
-export DATABASE_URL_SYNC="postgresql+psycopg://ledgerops_owner:ledgerops_demo_local@localhost:${PG_PORT}/ledgerops"
+export DATABASE_URL_SYNC="postgresql+psycopg://ledgerops_owner:${DEMO_PG_PASSWORD}@localhost:${PG_PORT}/ledgerops"
 export APP_DATABASE_USER=ledgerops_app
 export APP_DATABASE_PASSWORD=ledgerops_app_local_dev
 export REDIS_URL="redis://localhost:${REDIS_PORT}/0"
@@ -44,19 +49,6 @@ export DEMO_API_BASE_URL="http://localhost:${API_PORT}"
 compose() { docker compose -f docker-compose.demo.yml "$@"; }
 
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
-
-wait_compose_health() {
-  local service=$1 tries=60
-  shift
-  until compose exec -T "$service" "$@" >/dev/null 2>&1; do
-    tries=$((tries - 1))
-    if [ "$tries" -le 0 ]; then
-      echo "timed out waiting for $service" >&2
-      return 1
-    fi
-    sleep 1
-  done
-}
 
 wait_http() {
   local url=$1 name=$2 tries=120
@@ -120,9 +112,8 @@ up() {
   mkdir -p "$LOG_DIR" "$PID_DIR" "$LOCAL_STORAGE_ROOT"
 
   echo "-> starting demo postgres (:$PG_PORT) and redis (:$REDIS_PORT)"
-  compose up -d
-  wait_compose_health postgres pg_isready -U ledgerops_owner -d ledgerops
-  wait_compose_health redis redis-cli ping
+  # --wait is the repo convention: block until every healthcheck passes.
+  compose up -d --wait
 
   echo "-> applying migrations"
   uv run alembic upgrade head >"$LOG_DIR/migrate.log" 2>&1
@@ -149,10 +140,10 @@ up() {
 Demo ready (synthetic data only):
   web       http://localhost:${WEB_PORT}
   api docs  http://localhost:${API_PORT}/api/docs
-  sign in   ${OWNER_EMAIL} / demo-local-demo-local-demo1
+  sign in   ${OWNER_EMAIL} / ${DEMO_PASSWORD}
 
-Scenarios to open: Acme Traders (clean, missing total, duplicate candidate)
-and Bluepeak Retail (total mismatch). See docs/DEMO_WALKTHROUGH.md.
+Scenarios to open: Acme Traders (clean, missing total), Bluepeak Retail
+(total mismatch) and Sunrise Papers (duplicate pair). See docs/DEMO_WALKTHROUGH.md.
 Stop with: scripts/demo.sh down   |   wipe: scripts/demo.sh reset
 EOF
 }

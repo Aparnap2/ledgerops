@@ -1,22 +1,21 @@
 """Seed the deterministic, synthetic LedgerOps demo tenant.
 
-Everything here is **synthetic**: four hand-authored invoice payloads in
+Everything here is **synthetic**: five hand-authored invoice payloads in
 ``demo/documents`` whose stub-extraction fixtures are committed in
 ``demo/fixtures/extraction.json`` (keyed by content SHA-256). Nothing
 touches a real supplier document, a real customer, or an external API.
 
-The seed produces the four review scenarios a buyer is shown:
+The seed produces the review scenarios a buyer is shown:
 
-===================  ==========================================
-=======================  ==========================================
-document                 expected outcome (stub provider)
-=======================  ==========================================
-clean                    validation passes; ready for approval
-missing-total            VAL-001 (required field missing)
-total-mismatch           VAL-008 (grand total does not reconcile)
-duplicate-original       first submission; clean on its own
-duplicate-resubmitted    VAL-009 on both copies (human decides)
-=======================  ==========================================
+======================  ==============================================
+document                expected outcome (stub provider)
+======================  ==============================================
+clean                   validation passes; ready for approval
+missing-total           VAL-001 (required field missing)
+total-mismatch          VAL-008 (grand total does not reconcile)
+duplicate-original      first submission; clean on its own
+duplicate-resubmitted   VAL-009 duplicate candidate (human decides)
+======================  ==============================================
 
 Usage::
 
@@ -66,7 +65,7 @@ UPLOAD_ORDER = (
     (
         "duplicate-resubmitted-invoice.pdf",
         "Sunrise Papers (synthetic)",
-        "VAL-009 duplicate candidate (both sides flagged)",
+        "VAL-009 duplicate candidate",
     ),
 )
 
