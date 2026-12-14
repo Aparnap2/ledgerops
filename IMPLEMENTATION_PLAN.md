@@ -706,8 +706,12 @@ not pilot-driven are declined.
   substitute.
 - **Evidence:** four screenshots captured from the demo and committed in
   `docs/screenshots/` (documents list; invoice review showing the
-  `VAL-001` issue; exceptions list; audit trail). The animated
-  workflow (60–90s) is still outstanding.
+  `VAL-001` issue; exceptions list; audit trail), plus an animated
+  16:9 workflow diagram in `docs/diagrams/purchase-invoice-workflow.svg`
+  (linked at the top of the README). The diagram is an animated
+  illustration of the workflow, not a recording of the running app;
+  the 60–90s app recording was skipped by decision (2026-12-14) and
+  remains optional.
 - **Acceptance:** every asset is traceable to a running build; captions
   state that data is synthetic.
 
