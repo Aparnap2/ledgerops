@@ -164,3 +164,45 @@ def test_upload_order_sends_the_original_before_its_copy(
 ) -> None:
     names = [name for name, _, _ in UPLOAD_ORDER]
     assert names.index(uploaded_first) < names.index(uploaded_second)
+
+
+def test_demo_seed_has_no_hardcoded_password_default() -> None:
+    """The shared demo password default must not come back (GitGuardian)."""
+    import scripts.demo_seed as demo_seed
+
+    assert not hasattr(demo_seed, "DEFAULT_DEMO_PASSWORD")
+
+
+def test_demo_password_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_OWNER_PASSWORD", "env-override")
+    import scripts.demo_seed as demo_seed
+
+    assert demo_seed.demo_password() == "env-override"
+
+
+def test_demo_password_reads_persisted_random_password(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    password_file = tmp_path / "demo-password"
+    password_file.write_text("persisted-random-pass\n")
+    monkeypatch.delenv("DEMO_OWNER_PASSWORD", raising=False)
+    import scripts.demo_seed as demo_seed
+
+    monkeypatch.setattr(demo_seed, "DEMO_PASSWORD_FILE", password_file)
+    assert demo_seed.demo_password() == "persisted-random-pass"
+
+
+def test_demo_password_missing_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEMO_OWNER_PASSWORD", raising=False)
+    import scripts.demo_seed as demo_seed
+
+    monkeypatch.setattr(demo_seed, "DEMO_PASSWORD_FILE", Path("/nonexistent/demo-password"))
+    with pytest.raises(demo_seed.DemoSeedError):
+        demo_seed.demo_password()
+
+
+def test_demo_compose_has_no_user_override_or_shared_password_default() -> None:
+    compose = (REPO_ROOT / "docker-compose.demo.yml").read_text()
+    assert "DEMO_POSTGRES_USER" not in compose
+    assert "ledgerops_demo_local" not in compose
+    assert "POSTGRES_USER: ledgerops_owner" in compose

@@ -17,13 +17,16 @@ It prints the URLs; sign in with:
 | | |
 |---|---|
 | Email | `owner@demo-firm.example` |
-| Password | `demo-local-demo-local-demo1` (override with `DEMO_OWNER_PASSWORD` before a fresh `up`) |
+| Password | Random per demo instance: printed by `scripts/demo.sh up`; persisted in `.demo/demo-password` (mode 0600). Override with `DEMO_OWNER_PASSWORD` (sign-in) or `DEMO_PG_PASSWORD` (Postgres) before a fresh `up`. |
 
 ```bash
 scripts/demo.sh status   # what is running
 scripts/demo.sh down     # stop processes/containers, keep data
 scripts/demo.sh reset    # delete demo volumes + local state, then re-run `up`
 ```
+
+`reset` wipes `.demo/`, so the next `up` generates a fresh random demo
+password (stored in `.demo/demo-password`, mode 0600).
 
 The demo uses its own compose project (`ledgerops-demo`), ports
 (Postgres 5444, Redis 6391, API 8010, web 3010) and volumes, so it can run

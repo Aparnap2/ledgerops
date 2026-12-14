@@ -22,9 +22,35 @@ WEB_PORT=3010
 PG_PORT=5444
 REDIS_PORT=6391
 OWNER_EMAIL="owner@demo-firm.example"
-DEMO_PASSWORD="${DEMO_OWNER_PASSWORD:-demo-local-demo-local-demo1}"
-DEMO_PG_PASSWORD="${DEMO_PG_PASSWORD:-ledgerops_demo_local}"
+
+# Generate a random, hex-only demo password (no shared default).
+generate_demo_password() {
+  local chars="0123456789abcdef"
+  local pw="" i
+  for i in $(seq 1 32); do
+    pw+="${chars:RANDOM % ${#chars}:1}"
+  done
+  printf '%s' "$pw"
+}
+
+# Demo credentials: when DEMO_OWNER_PASSWORD is not set, a random
+# password is generated once per demo instance and persisted in
+# .demo/demo-password (mode 0600). DEMO_PG_PASSWORD may still override
+# the Postgres password independently.
+DEMO_PASSWORD="${DEMO_OWNER_PASSWORD:-}"
+if [ -z "$DEMO_PASSWORD" ]; then
+  mkdir -p "$DEMO_DIR"
+  DEMO_PASSWORD_FILE="$DEMO_DIR/demo-password"
+  if [ -f "$DEMO_PASSWORD_FILE" ]; then
+    DEMO_PASSWORD="$(<"$DEMO_PASSWORD_FILE")"
+  else
+    DEMO_PASSWORD="$(generate_demo_password)"
+    (umask 077 && printf '%s' "$DEMO_PASSWORD" >"$DEMO_PASSWORD_FILE")
+    chmod 600 "$DEMO_PASSWORD_FILE"
+  fi
+fi
 export DEMO_OWNER_PASSWORD="$DEMO_PASSWORD"
+DEMO_PG_PASSWORD="${DEMO_PG_PASSWORD:-$DEMO_PASSWORD}"
 export DEMO_PG_PASSWORD
 
 # --- demo-only environment (never production values) -----------------------

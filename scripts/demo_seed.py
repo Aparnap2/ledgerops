@@ -41,9 +41,6 @@ DEMO_SLUG = "demo-firm"
 DEMO_FIRM_NAME = "Demo Accounting LLP (synthetic)"
 DEMO_OWNER_EMAIL = "owner@demo-firm.example"
 DEMO_OWNER_NAME = "Demo Owner"
-# Demo-only placeholder printed by `scripts/demo.sh`; overridable via
-# DEMO_OWNER_PASSWORD. Not a credential to any environment.
-DEFAULT_DEMO_PASSWORD = "demo-local-demo-local-demo1"  # noqa: S105
 
 DEMO_DIR = Path("demo")
 DOCUMENTS_DIR = DEMO_DIR / "documents"
@@ -82,9 +79,22 @@ class SeededDocument:
     expectation: str
 
 
+DEMO_PASSWORD_FILE = Path(__file__).resolve().parents[1] / ".demo" / "demo-password"
+
+
 def demo_password() -> str:
-    """Demo-only password. Overridable; never a real credential."""
-    return os.environ.get("DEMO_OWNER_PASSWORD") or DEFAULT_DEMO_PASSWORD
+    """Demo-only password: env override first, else the persisted random one.
+
+    Never a real credential. Raises when neither is available.
+    """
+    env = os.environ.get("DEMO_OWNER_PASSWORD")
+    if env:
+        return env
+    if DEMO_PASSWORD_FILE.is_file():
+        return DEMO_PASSWORD_FILE.read_text().strip()
+    raise DemoSeedError(
+        "demo password not found (set DEMO_OWNER_PASSWORD or run scripts/demo.sh up)"
+    )
 
 
 def ensure_demo_tenant(database_url_sync: str | None = None) -> tuple[str, str]:
