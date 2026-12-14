@@ -51,6 +51,19 @@ pnpm -C apps/web dev
 - Web: <http://localhost:3000>
 - Object-store console: <http://localhost:9003>
 
+## Demo (synthetic, offline)
+
+```bash
+scripts/demo.sh up     # infra + migrations + demo firm + 5 invoices + web
+```
+
+Seeds five synthetic purchase invoices covering the happy path, a missing
+required field, a total mismatch and a duplicate pair, then serves the app
+at <http://localhost:3010>. No paid API and no real document is involved;
+the demo uses its own ports and volumes and never touches dev data. Walk
+through it with `docs/DEMO_WALKTHROUGH.md`; wipe it with
+`scripts/demo.sh reset`.
+
 ## Layout
 
 ```text

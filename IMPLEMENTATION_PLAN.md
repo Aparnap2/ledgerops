@@ -682,13 +682,22 @@ not pilot-driven are declined.
 - **Acceptance:** success and failure outcomes both defined; no accuracy
   claim permitted before the held-out run.
 
-### P-0.3 Reproducible demo experience — ⏳ TODO
-- **Scope:** `docker-compose.demo.yml`, `scripts/demo_seed.py`,
-  `scripts/demo_reset.py`; synthetic invoices with disclosed provenance;
-  deterministic stub extraction; four preloaded review scenarios (clean,
-  duplicate candidate, missing field, incorrect total); no real API keys.
-- **Acceptance:** one command starts the stack, one command resets it,
-  the full review→approval→export loop is reproducible offline.
+### P-0.3 Reproducible demo experience — ✅ DONE
+- **Scope:** `scripts/demo.sh {up|down|reset|status|seed}` (own compose
+  project `ledgerops-demo`, ports 5444/6391/8010/3010, state in `.demo/`),
+  `docker-compose.demo.yml`, `scripts/demo_seed.py`, five synthetic
+  invoices in `demo/documents/` with stub fixtures in
+  `demo/fixtures/extraction.json`, `docs/DEMO_WALKTHROUGH.md`.
+- **Evidence (verified locally 2026-12-14, not asserted):** `demo.sh reset
+  && demo.sh up` from clean volumes; seeded end state read back from the
+  API — clean + duplicate-original `VALIDATING` with zero issues,
+  `duplicate-resubmitted` `VAL-009`, `missing-total` `VAL-001`,
+  `total-mismatch` `VAL-008`; web on 3010 and API on 8010 return 200.
+  `tests/unit/test_demo_assets.py` pins payload hashes, fixture keys, and
+  that each scenario carries exactly its intended defect (including no
+  accidental `VAL-007` line-tax mismatch).
+- **Acceptance:** one command starts and seeds, one command wipes; no paid
+  API or real credential; deterministic stub extraction.
 
 ### P-0.4 Product proof assets from the running app — ⏳ TODO (needs P-0.3)
 - **Scope:** real screenshots (dashboard, invoice review with evidence,

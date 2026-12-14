@@ -22,6 +22,7 @@ out/
 
 # Runtime data
 .data/
+.demo/
 /storage/
 *.log
 celerybeat-schedule*

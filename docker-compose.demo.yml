@@ -1,0 +1,39 @@
+# Isolated demo stack: its own project name, ports and volumes, so it can
+# run beside the dev stack without touching its data. Synthetic content only.
+name: ledgerops-demo
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ledgerops-demo-postgres
+    environment:
+      POSTGRES_USER: ledgerops_owner
+      POSTGRES_PASSWORD: ledgerops_demo_local
+      POSTGRES_DB: ledgerops
+    ports:
+      - "127.0.0.1:5444:5432"
+    volumes:
+      - demo_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledgerops_owner -d ledgerops"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    container_name: ledgerops-demo-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6391:6379"
+    volumes:
+      - demo_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  demo_pgdata:
+  demo_redisdata:
