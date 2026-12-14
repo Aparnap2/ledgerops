@@ -1,6 +1,6 @@
 # IMPLEMENTATION_PLAN.md — LedgerOps
 
-_Last updated: 2026-12-12 by implementation agent (Gate D2 remediation; all numbered tasks complete)_
+_Last updated: 2026-12-14 by implementation agent (commercial phase opened; MVP scope and pilot definition frozen)_
 
 ## Goal
 
@@ -652,6 +652,108 @@ conventional commit + this file updated + learning appended to AGENTS.md §13.
 - **Scope:** §19 artifacts: PRD, ARCHITECTURE, DATA_MODEL, ERD, API_SPEC (OpenAPI export), STATE_MACHINES, SOP, VALIDATION_RULES, RBAC_MATRIX, SECURITY, AI_EVALUATION, TEST_PLAN, RUNBOOK, DEPLOYMENT, PILOT_PLAN, ROI_MODEL, CHANGELOG, DECISIONS (ADR-001…010).
 - **Accept:** each doc has an owner-facing purpose and matches implemented behavior (spot-checked).
 - **Phase:** UNIT · **Deps:** T-6.5
+
+---
+
+## Phase P — commercial product (post-freeze)
+
+**Objective changed 2026-12-14.** The goal is no longer more capability.
+It is one painful workflow, one identifiable buyer, one measurable
+outcome, one repeatable inbound motion. Product boundaries:
+`docs/PRODUCT_SCOPE.md`. Pilot definition: `docs/PILOT_GUIDE.md`.
+
+**Rule:** new code is allowed only to (a) run or demonstrate the pilot
+workflow, or (b) fix a defect found by evidence. Feature ideas that are
+not pilot-driven are declined.
+
+### P-0.1 Freeze the MVP product scope — ✅ DONE
+- **Scope:** `docs/PRODUCT_SCOPE.md` — ICP hypothesis, buyer/users/pain,
+  single workflow, supported document population, explicit out-of-scope
+  list, production-grade matrix, claims discipline, change control.
+- **Test phase:** n/a (documentation); gates re-run green.
+- **Acceptance:** every claim in the doc is traceable to code/tests/docs;
+  unproven items marked unproven.
+
+### P-0.2 Pilot definition and decision gate — ✅ DONE
+- **Scope:** `docs/PILOT_GUIDE.md` — one-firm offer template, baseline
+  first, permissioned corpus + split freeze, independent ground truth
+  with second reviewer, held-out DIEF, three-axis decision rule
+  (workflow value / integrity / extraction quality), never-promised list.
+- **Acceptance:** success and failure outcomes both defined; no accuracy
+  claim permitted before the held-out run.
+
+### P-0.3 Reproducible demo experience — ✅ DONE
+- **Scope:** `scripts/demo.sh {up|down|reset|status|seed}` (own compose
+  project `ledgerops-demo`, ports 5444/6391/8010/3010, state in `.demo/`),
+  `docker-compose.demo.yml`, `scripts/demo_seed.py`, five synthetic
+  invoices in `demo/documents/` with stub fixtures in
+  `demo/fixtures/extraction.json`, `docs/DEMO_WALKTHROUGH.md`.
+- **Evidence (verified locally 2026-12-14, not asserted):** `demo.sh reset
+  && demo.sh up` from clean volumes; seeded end state read back from the
+  API — clean + duplicate-original `VALIDATING` with zero issues,
+  `duplicate-resubmitted` `VAL-009`, `missing-total` `VAL-001`,
+  `total-mismatch` `VAL-008`; web on 3010 and API on 8010 return 200.
+  `tests/unit/test_demo_assets.py` pins payload hashes, fixture keys, and
+  that each scenario carries exactly its intended defect (including no
+  accidental `VAL-007` line-tax mismatch).
+- **Acceptance:** one command starts and seeds, one command wipes; no paid
+  API or real credential; deterministic stub extraction.
+
+### P-0.4 Product proof assets from the running app — 🔄 PARTIAL
+- **Scope:** real screenshots (documents list, invoice review with
+  evidence and issues, exceptions list, audit trail) captured from the
+  running demo; a short workflow recording. No generated mockups may
+  substitute.
+- **Evidence:** four screenshots captured from the demo and committed in
+  `docs/screenshots/` (documents list; invoice review showing the
+  `VAL-001` issue; exceptions list; audit trail). The animated
+  workflow (60–90s) is still outstanding.
+- **Acceptance:** every asset is traceable to a running build; captions
+  state that data is synthetic.
+
+### P-0.5 Repository as proof + landing copy — 🔄 PARTIAL
+- **Scope:** `docs/DEMO_WALKTHROUGH.md`, `docs/LOCAL_SETUP.md`,
+  one-page landing copy aimed at firm owners (problem-first, not
+  stack-first), pilot CTA.
+- **Evidence:** walkthrough and local setup are delivered; the
+  problem-first landing copy with the pilot CTA is still outstanding.
+- **Acceptance:** a non-developer can follow the walkthrough; no
+  production-readiness or accuracy claim appears.
+
+### P-0.6 Deployment readiness — ⏳ TODO (founder credentials required)
+- **Scope:** configure `DEPLOY_*` secrets in a controlled environment,
+  verify Stage-2 observability against the deployed API and worker,
+  root-cause the E2E flake below.
+- **Acceptance:** deploy job green on `main` with real secrets; metrics
+  scraped from deployed processes; flake explained and fixed or converted
+  to a deterministic assertion.
+
+### P-0.7 Real-corpus evaluation report — ⛔ BLOCKED
+- **Blocker:** permissioned representative documents (nothing may be
+  fabricated). Intake via `scripts/intake_corpus.py`, split freeze,
+  held-out DIEF against frozen thresholds.
+
+## Production-readiness gaps (open)
+
+| Gap | Status | Evidence |
+|---|---|---|
+| Extraction accuracy on real documents | Unproven | thresholds frozen 2026-12-12; corpus pending (`corpus_has_real_documents: false`) |
+| Deployment environment | Not configured | `Deploy (production template)` fails loudly on unset `DEPLOY_*` secrets (run `49074268167`) |
+| Observability on real targets | Config-validated only | `promtool check rules`/`check config` pass; no live Prometheus/Grafana target yet |
+| E2E stability | Open defect (masked by CI retry) | see below |
+| GitGuardian external check | Fails on documented local-dev defaults | no real credential committed (independently verified pre-merge) |
+
+**E2E flake record (must not be reported as green-on-first-attempt):**
+run `49074268167` on `main`, 13 tests, 1 flaky —
+`e2e/exceptions.spec.ts:34` ("validation exception appears, resolves with
+a note, and audits") failed attempt 1 at the login helper's
+`expect(page).toHaveURL(/\/clients$/)` with received
+`http://localhost:3000/login`; the retry passed. An
+`UNAUTHENTICATED` 401 on `GET /api/auth/me` immediately followed by
+`POST /api/auth/refresh` 401 (`MISSING_REFRESH_TOKEN`) was logged adjacent
+to the failure window. Not root-caused; `retries: 1` in
+`apps/web/playwright.config.ts` currently conceals it. Fix belongs to
+P-0.6.
 
 ---
 

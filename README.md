@@ -4,7 +4,20 @@ Multi-client document workflow orchestration for accounting firms: intake,
 classification, extraction, deterministic validation, exception handling,
 human approval, and an append-only audit trail.
 
-**Status:** M0–M6 implemented; Gate D1 approved, Gate D2 engineering complete pending founder sign-off. Pilot workflow scope only — not production-certified, and extraction accuracy on real documents is not yet proven (see `docs/DATA_INTEGRITY_ARCHITECTURE.md`). Human approval remains mandatory for every financial decision.
+**Status:** engineering foundation complete and merged — tag
+`v0.1.0-engineering-foundation`. The product is a **pilot-scope workflow
+only**:
+
+- **Not production-ready, and not advertised as such.** Extraction accuracy
+  on real documents is **unproven**; thresholds are frozen but the
+  representative corpus is still pending (`docs/DOCUMENT_INTELLIGENCE_EVALUATION.md`).
+- **Human approval is mandatory** for every financial decision; there is no
+  automated approval path.
+- `OCR_PROVIDER=tesseract` is the default; LiteParse is an opt-in internal
+  adapter, not a buyer-facing feature.
+- Scope, supported document population and out-of-scope list:
+  `docs/PRODUCT_SCOPE.md`. The commercial pilot definition:
+  `docs/PILOT_GUIDE.md`.
 
 ## Stack
 
@@ -38,6 +51,19 @@ pnpm -C apps/web dev
 - Web: <http://localhost:3000>
 - Object-store console: <http://localhost:9003>
 
+## Demo (synthetic, offline)
+
+```bash
+scripts/demo.sh up     # infra + migrations + demo firm + 5 invoices + web
+```
+
+Seeds five synthetic purchase invoices covering the happy path, a missing
+required field, a total mismatch and a duplicate pair, then serves the app
+at <http://localhost:3010>. No paid API and no real document is involved;
+the demo uses its own ports and volumes and never touches dev data. Walk
+through it with `docs/DEMO_WALKTHROUGH.md`; wipe it with
+`scripts/demo.sh reset`.
+
 ## Layout
 
 ```text
@@ -51,6 +77,14 @@ tests/          unit, integration, security, e2e, fixtures
 evals/          AI evaluation harness (separate from the dev loop)
 docs/           product and engineering documentation
 ```
+
+## Documentation map
+
+- **What the product is / is not:** `docs/PRODUCT_SCOPE.md`
+- **Pilot offer and decision gate:** `docs/PILOT_GUIDE.md` (+ measurement rules in `docs/PILOT_PLAN.md`)
+- **What accuracy evidence exists:** `docs/DOCUMENT_INTELLIGENCE_EVALUATION.md`
+- **Data integrity rules:** `docs/DATA_INTEGRITY_ARCHITECTURE.md`
+- **Deployment / CI:** `docs/DEPLOYMENT_CI.md`; **operations:** `docs/RUNBOOK.md`
 
 ## Gates
 
