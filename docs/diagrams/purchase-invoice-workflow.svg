@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-labelledby="wf-title wf-desc">
+  <title id="wf-title">LedgerOps purchase-invoice workflow</title>
+  <desc id="wf-desc">
+    Six-step workflow: intake, extraction, deterministic validation, human review,
+    approval, export. Validation exceptions route back into human review, and every
+    step feeds an append-only audit trail. Synthetic demo data only.
+  </desc>
+  <style>
+    .bg { fill: #020617; }
+    .card { fill: #0f172a; stroke: #1e293b; stroke-width: 1.5; }
+    .glow { fill: none; stroke: #34d399; stroke-width: 2.5; opacity: 0;
+            animation: pulse 12s linear infinite; }
+    .chip { opacity: 0.25; animation: chip 12s linear infinite; }
+    .flow { fill: none; stroke: #334155; stroke-width: 2; stroke-dasharray: 8 6;
+            animation: dash 1.6s linear infinite; }
+    .exc { fill: none; stroke: #f59e0b; stroke-width: 1.8; stroke-dasharray: 6 5;
+           animation: dash 2s linear infinite; }
+    @keyframes pulse {
+      0%   { opacity: 0; }
+      3%   { opacity: 1; }
+      12%  { opacity: 1; }
+      16%  { opacity: 0; }
+      100% { opacity: 0; }
+    }
+    @keyframes chip {
+      0%   { opacity: 0.25; }
+      2%   { opacity: 1; }
+      18%  { opacity: 1; }
+      30%  { opacity: 0.25; }
+      100% { opacity: 0.25; }
+    }
+    @keyframes dash { to { stroke-dashoffset: -14; } }
+    @media (prefers-reduced-motion: reduce) {
+      .glow, .chip, .flow, .exc { animation: none; }
+      .glow { opacity: 0; }
+    }
+    .title { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+             font-size: 30px; font-weight: 700; fill: #e2e8f0; }
+    .subtitle { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+                font-size: 15px; fill: #94a3b8; }
+    .step-title { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+                  font-size: 16px; font-weight: 600; fill: #e2e8f0; }
+    .step-sub { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+                font-size: 11px; fill: #94a3b8; }
+    .num { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+           font-size: 13px; font-weight: 700; fill: #042f2e; }
+    .exc-label { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+                 font-size: 12.5px; font-weight: 600; fill: #fbbf24; }
+    .exc-sub { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+               font-size: 11px; fill: #fcd34d; }
+    .audit-title { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+                   font-size: 14px; font-weight: 600; fill: #cbd5e1; }
+    .audit-chip { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+                  font-size: 11px; fill: #6ee7b7; }
+    .caption { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+               font-size: 12.5px; fill: #64748b; }
+  </style>
+
+  <rect class="bg" width="1280" height="720"/>
+
+  <!-- header -->
+  <text class="title" x="62" y="70">Purchase-invoice workflow</text>
+  <text class="subtitle" x="62" y="98">One workflow, operated by a human: intake to export, with an append-only audit trail.</text>
+
+  <!-- travelling pulse (drawn before the cards so it shows only in the gaps) -->
+  <circle r="4.5" fill="#34d399" opacity="0.85">
+    <animateMotion dur="12s" repeatCount="indefinite" path="M 62 255 H 1218"/>
+  </circle>
+
+  <!-- flow arrows between the cards -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <line class="flow" x1="238" y1="255" x2="256" y2="255" marker-end="url(#arrow)"/>
+  <line class="flow" x1="434" y1="255" x2="452" y2="255" marker-end="url(#arrow)"/>
+  <line class="flow" x1="630" y1="255" x2="648" y2="255" marker-end="url(#arrow)"/>
+  <line class="flow" x1="826" y1="255" x2="844" y2="255" marker-end="url(#arrow)"/>
+  <line class="flow" x1="1022" y1="255" x2="1040" y2="255" marker-end="url(#arrow)"/>
+
+  <!-- step cards -->
+  <!-- 1 Intake -->
+  <rect class="card" x="62" y="200" width="176" height="110" rx="12"/>
+  <rect class="glow" x="62" y="200" width="176" height="110" rx="12" style="animation-delay: 0s"/>
+  <circle cx="86" cy="230" r="13" fill="#34d399"/>
+  <text class="num" x="86" y="235" text-anchor="middle">1</text>
+  <text class="step-title" x="108" y="235">Intake</text>
+  <text class="step-sub" x="78" y="268">upload · provenance</text>
+  <text class="step-sub" x="78" y="286">tenant · idempotent</text>
+
+  <!-- 2 Extraction -->
+  <rect class="card" x="258" y="200" width="176" height="110" rx="12"/>
+  <rect class="glow" x="258" y="200" width="176" height="110" rx="12" style="animation-delay: 2s"/>
+  <circle cx="282" cy="230" r="13" fill="#34d399"/>
+  <text class="num" x="282" y="235" text-anchor="middle">2</text>
+  <text class="step-title" x="304" y="235">Extraction</text>
+  <text class="step-sub" x="274" y="268">OCR + fields</text>
+  <text class="step-sub" x="274" y="286">evidence per field</text>
+
+  <!-- 3 Validation -->
+  <rect class="card" x="454" y="200" width="176" height="110" rx="12"/>
+  <rect class="glow" x="454" y="200" width="176" height="110" rx="12" style="animation-delay: 4s"/>
+  <circle cx="478" cy="230" r="13" fill="#34d399"/>
+  <text class="num" x="478" y="235" text-anchor="middle">3</text>
+  <text class="step-title" x="500" y="235">Validation</text>
+  <text class="step-sub" x="470" y="268">required · GST</text>
+  <text class="step-sub" x="470" y="286">totals · duplicates</text>
+
+  <!-- 4 Human review -->
+  <rect class="card" x="650" y="200" width="176" height="110" rx="12"/>
+  <rect class="glow" x="650" y="200" width="176" height="110" rx="12" style="animation-delay: 6s"/>
+  <circle cx="674" cy="230" r="13" fill="#34d399"/>
+  <text class="num" x="674" y="235" text-anchor="middle">4</text>
+  <text class="step-title" x="696" y="235">Human review</text>
+  <text class="step-sub" x="666" y="268">source beside fields</text>
+  <text class="step-sub" x="666" y="286">corrections</text>
+
+  <!-- 5 Approval -->
+  <rect class="card" x="846" y="200" width="176" height="110" rx="12"/>
+  <rect class="glow" x="846" y="200" width="176" height="110" rx="12" style="animation-delay: 8s"/>
+  <circle cx="870" cy="230" r="13" fill="#34d399"/>
+  <text class="num" x="870" y="235" text-anchor="middle">5</text>
+  <text class="step-title" x="892" y="235">Approval</text>
+  <text class="step-sub" x="862" y="268">authorised human</text>
+  <text class="step-sub" x="862" y="286">immutable snapshot</text>
+
+  <!-- 6 Export -->
+  <rect class="card" x="1042" y="200" width="176" height="110" rx="12"/>
+  <rect class="glow" x="1042" y="200" width="176" height="110" rx="12" style="animation-delay: 10s"/>
+  <circle cx="1066" cy="230" r="13" fill="#34d399"/>
+  <text class="num" x="1066" y="235" text-anchor="middle">6</text>
+  <text class="step-title" x="1088" y="235">Export</text>
+  <text class="step-sub" x="1058" y="268">CSV / JSON</text>
+  <text class="step-sub" x="1058" y="286">audited</text>
+
+  <!-- exception branch: validation -> exception queue -> human review -->
+  <path class="exc" d="M 542 310 V 372"/>
+  <path class="exc" d="M 732 392 H 738 V 312"/>
+  <rect x="352" y="372" width="380" height="40" rx="20" fill="#1c1917" stroke="#78350f" stroke-width="1.5"/>
+  <text class="exc-label" x="372" y="397">Exception queue:</text>
+  <text class="exc-sub" x="484" y="397">VAL-001 · VAL-008 · VAL-009 → human decides</text>
+
+  <!-- audit trail band -->
+  <rect x="62" y="500" width="1156" height="96" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+  <text class="audit-title" x="82" y="532">Append-only audit trail</text>
+
+  <g transform="translate(82,550)">
+    <g class="chip" style="animation-delay: 0s">
+      <circle cx="6" cy="10" r="3.5" fill="#34d399"/>
+      <text class="audit-chip" x="18" y="14">document.uploaded</text>
+    </g>
+    <g class="chip" style="animation-delay: 2.4s" transform="translate(190,0)">
+      <circle cx="6" cy="10" r="3.5" fill="#34d399"/>
+      <text class="audit-chip" x="18" y="14">validation.completed</text>
+    </g>
+    <g class="chip" style="animation-delay: 4.8s" transform="translate(380,0)">
+      <circle cx="6" cy="10" r="3.5" fill="#34d399"/>
+      <text class="audit-chip" x="18" y="14">document.corrected</text>
+    </g>
+    <g class="chip" style="animation-delay: 7.2s" transform="translate(570,0)">
+      <circle cx="6" cy="10" r="3.5" fill="#34d399"/>
+      <text class="audit-chip" x="18" y="14">document.approved</text>
+    </g>
+    <g class="chip" style="animation-delay: 9.6s" transform="translate(760,0)">
+      <circle cx="6" cy="10" r="3.5" fill="#34d399"/>
+      <text class="audit-chip" x="18" y="14">export.completed</text>
+    </g>
+  </g>
+
+  <!-- footer -->
+  <text class="caption" x="640" y="668" text-anchor="middle">
+    Synthetic demo data · no real customer documents · extraction accuracy on real documents is not yet proven
+  </text>
+</svg>

@@ -1,5 +1,7 @@
 # LedgerOps
 
+![Purchase-invoice workflow: intake, extraction, validation, human review, approval, export, with an exception queue and an append-only audit trail](docs/diagrams/purchase-invoice-workflow.svg)
+
 Multi-client document workflow orchestration for accounting firms: intake,
 classification, extraction, deterministic validation, exception handling,
 human approval, and an append-only audit trail.
